@@ -6,7 +6,7 @@ import { currentUser, HttpError, ownedSession, routeParam } from "../http.js";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../sandbox.js";
 import { activeTurns, stopAgentTurn } from "../chat.js";
 import { getLifecycle } from "../lifecycle.js";
-import { FRESH_CLONE_WARNING, snapshotWorkspaceDiff } from "../workspace.js";
+import { FRESH_CLONE_WARNING, snapshotWorkspaceDiff, withContinuityWarning } from "../workspace.js";
 import {
   checkpointMetadata,
   createCheckpointSandbox,
@@ -102,6 +102,7 @@ router.post("/api/sessions/:id/checkpoints/:checkpointId/:action", async (req, r
           sandboxStatus: "ready",
           status: "idle",
           branch: checkpoint!.branch,
+          diffBaseCommit: checkpoint!.sourceCommit,
           model: owner.model,
           checkpoints: { create: { ...data, label: "Fork source" } },
         },
@@ -269,9 +270,11 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   let replacementId = "";
   let adopted = false;
   try {
-    replacementId = checkpoint
-      ? (await createCheckpointSandbox(owner, checkpoint)).sandboxId
-      : await createFreshSessionSandbox(owner);
+    const fresh = checkpoint ? null : await createFreshSessionSandbox(owner);
+    replacementId = fresh
+      ? fresh.sandboxId
+      : (await createCheckpointSandbox(owner, checkpoint!)).sandboxId;
+    const reviewOnlyPatch = !checkpoint && Boolean(owner.lastDiff?.trim());
     await prisma.projectSession.update({
       where: { id: owner.id },
       data: {
@@ -279,7 +282,8 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
         sandboxStatus: "ready",
         status: "idle",
         ...(checkpoint ? { branch: checkpoint.branch } : {}),
-        lastError: checkpoint ? null : FRESH_CLONE_WARNING,
+        ...(fresh && !reviewOnlyPatch ? { diffBaseCommit: fresh.diffBaseCommit } : {}),
+        lastError: reviewOnlyPatch ? FRESH_CLONE_WARNING : null,
         checkpointError: null,
       },
     });
@@ -292,7 +296,7 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
       checkpoint: checkpoint
         ? { id: checkpoint.id, createdAt: checkpoint.createdAt, exclusions: checkpoint.exclusions }
         : null,
-      reviewOnlyPatch: !checkpoint && Boolean(owner.lastDiff?.trim()),
+      reviewOnlyPatch,
     });
   } catch (error) {
     await prisma.projectSession.update({
@@ -330,7 +334,10 @@ router.post("/api/sessions/:id/kill", async (req, res) => {
       sandboxId: "",
       sandboxStatus: "error",
       status: "stopped",
-      lastError: "Sandbox killed by user. Reconnect to start a new one.",
+      lastError: withContinuityWarning(
+        owner.lastError,
+        "Sandbox killed by user. Reconnect to start a new one.",
+      ),
     },
   });
   return res.json({ ok: true });

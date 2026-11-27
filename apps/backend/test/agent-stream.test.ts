@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { streamText, type TextStreamPart, type ToolSet } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV2 } from "ai/test";
 import { CommandExitError, type CommandStartOpts, type Sandbox } from "e2b";
+import type { Response } from "express";
 import { AGENT_STOP, sanitizeToolHistory } from "../src/agent.js";
 import {
   activeTurns,
   claimAgentTurn,
   drainAgentStream,
+  pipeAgentUIMessageStream,
   releaseAgentTurn,
   stopAgentTurn,
 } from "../src/chat.js";
@@ -179,6 +185,58 @@ test("keeps a stopped turn reserved until its owner finishes", () => {
     releaseAgentTurn("stopping", controller);
   }
   assert.equal(activeTurns.has("stopping"), false);
+});
+
+test("keeps a disconnected turn reserved until the server finishes aborting it", async (t) => {
+  const sessionId = "disconnected-chat";
+  const controller = claimAgentTurn(sessionId, "chat")!;
+  const disconnected = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  const abort = Promise.withResolvers<void>();
+  const client = new AbortController();
+  let streamError: unknown;
+  controller.signal.addEventListener("abort", () => abort.resolve(), { once: true });
+  const server = createServer((_request, response) => {
+    response.once("close", () => disconnected.resolve());
+    const result = {
+      ...stream([]),
+      fullStream: (async function* () {
+        await abort.promise;
+        yield { type: "abort" as const };
+      })(),
+    };
+    void pipeAgentUIMessageStream(
+      result,
+      response as Response,
+      async () => assert.fail("An aborted turn cannot finish successfully"),
+      undefined,
+      async (error) => {
+        streamError = error;
+      },
+    ).finally(() => {
+      releaseAgentTurn(sessionId, controller);
+      finished.resolve();
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(async () => {
+    client.abort();
+    controller.abort();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  await once(server, "listening");
+
+  const { port } = server.address() as AddressInfo;
+  await fetch(`http://127.0.0.1:${port}`, { signal: client.signal });
+  client.abort();
+  await disconnected.promise;
+  await setImmediate();
+
+  assert.equal(stopAgentTurn(sessionId), true);
+  await finished.promise;
+  assert(streamError instanceof DOMException && streamError.name === "AbortError");
+  assert.equal(activeTurns.has(sessionId), false);
 });
 
 test("reports the SDK token totals across all steps", async () => {

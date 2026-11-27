@@ -648,7 +648,7 @@ export default function ChangesTab({
         </div>
         <details open className="mx-3 border-t border-border py-2.5 text-xs">
           <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-            Diff{" "}
+            Session diff{" "}
             <span className="text-muted-foreground">
               {loading ? "Loading?" : truncated ? "Truncated" : persisted ? "Saved" : ""}
             </span>
@@ -662,7 +662,7 @@ export default function ChangesTab({
             <div className="px-3 py-6 text-center">
               <p className="text-sm font-medium">No changes</p>
               <p className="mt-1 text-[13px] text-muted-foreground">
-                The workspace matches HEAD. Ask the agent to edit files.
+                There are no file changes to review.
               </p>
             </div>
           )}
@@ -692,16 +692,20 @@ export default function ChangesTab({
                   {fileDiff.name}
                 </summary>
                 <div className="min-w-0 overflow-x-auto border-t border-border">
-                  <div className="flex justify-end px-2 py-1">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => void revertFile(fileDiff.name)}
-                      disabled={reverting === fileDiff.name}
-                    >
-                      {reverting === fileDiff.name ? "Reverting?" : "Revert"}
-                    </Button>
-                  </div>
+                  {available &&
+                    !persisted &&
+                    git?.files.some((file) => file.path === fileDiff.name) && (
+                      <div className="flex justify-end px-2 py-1">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => void revertFile(fileDiff.name)}
+                          disabled={reverting === fileDiff.name}
+                        >
+                          {reverting === fileDiff.name ? "Reverting?" : "Revert"}
+                        </Button>
+                      </div>
+                    )}
                   <FileDiff fileDiff={fileDiff} options={diffOptions} className="w-full" />
                 </div>
               </details>

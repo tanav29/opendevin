@@ -88,6 +88,18 @@ The frontend API URL can be configured with `NEXT_PUBLIC_API_URL`; see `apps/fro
 
 Do not commit either environment file.
 
+## Test chat with Emulate
+
+Set `TESTING=true` in `apps/backend/.env`, then run this command from the repository root and restart the backend.
+
+```bash
+pnpm dlx emulate@0.15.0 start --service ai --port 4014 --seed emulate.config.yaml
+```
+
+Chat inference uses Emulate without an OpenRouter key. Sign in and start a blank workspace to test the real session UI and sandbox tools. A regular prompt streams a randomized Markdown summary, plan updates, live command output, successful and failed tools, a downloadable report, and follow-up suggestions. The file tools write sample files under `.opendevin-emulate/` in the workspace. Web search uses `EXA_API_KEY` if configured.
+
+Send `emulate:question` to test submitting a questionnaire, `emulate:error` to test a model error, or `emulate:stop` to get a delayed reply you can stop.
+
 ## GitHub OAuth setup
 
 Create a GitHub OAuth App and set its authorization callback URL to:
@@ -179,11 +191,13 @@ The chat endpoint streams responses. The terminal connects directly to E2B's nat
 
 Use **Checkpoints** in the session header to capture a named checkpoint, inspect its source commit and branch, restore it, or **Fork from here** into a new session. Restore requires confirmation because it replaces the current workspace. The replacement becomes active only after restoration succeeds; failure retains the old sandbox, checkpoints, and recovery patch. Forks get their own durable checkpoint copy.
 
-Checkpoints live in PostgreSQL, independently of E2B sandbox lifetime. Apply the additive migration with `pnpm --filter @opendevin/backend exec prisma migrate deploy` before deploying this feature. Python 3 and Git must be available in the sandbox. Automatic recovery checkpoints are captured after provisioning and whenever the workspace diff is snapshotted (including completed agent turns, commits, and sandbox shutdown). The latest 10 automatic checkpoints and up to 20 manual checkpoints are kept per session. Manual checkpoints can be deleted explicitly.
+Agent turns update one saved session diff in PostgreSQL. The **Changes** tab shows the net workspace changes since the session's starting commit, including committed edits and nonignored new files. The saved patch remains available for review and download after sandbox expiry.
+
+Checkpoints are created on demand and live in PostgreSQL, independently of E2B sandbox lifetime. Each session can have up to 20 manual checkpoints. Python 3 and Git must be available in the sandbox. Apply the database migrations with `pnpm --filter @opendevin/backend exec prisma migrate deploy` before deploying.
 
 The current HEAD and its reachable history (including unpushed commits and shallow history), index, staged/unstaged changes, deletions, executable modes, and nonignored untracked regular files are preserved, including binary contents. Checkpoints cover only `/home/user/workspace`. They do not include other branches, ignored files, dependencies, running processes, Git configuration, hooks, remotes, credentials, or environment settings. Restore configures the project's clean HTTP(S) origin URL; reinstall dependencies and restart development processes afterward.
 
-Capture is bounded to 20 MiB of encoded data, 20 MiB of Git objects, 50,000 Git objects, 2,000 changed/untracked files, and 5 MiB per changed file. Symlinks, submodules, linked worktrees, unresolved merges, SHA-256 repositories, and Git LFS object storage are unsupported. Capture refuses private files in Git history/index, common credential patterns, and configured project environment values in file/object contents. Private untracked paths such as `.env*`, `.npmrc`, SSH keys, and credential directories are excluded and listed in the inspector. This detection cannot identify every possible embedded secret: keep credentials out of source files and history. Stop terminal commands and other external writers before capture; detected concurrent edits fail capture instead of truncating it. Changes made after the selected checkpoint are not recovered on reconnect. Automatic capture failures are visible in the checkpoint dialog and never erase previous checkpoints.
+Capture is bounded to 20 MiB of encoded data, 20 MiB of Git objects, 50,000 Git objects, 2,000 changed/untracked files, and 5 MiB per changed file. Symlinks, submodules, linked worktrees, unresolved merges, SHA-256 repositories, and Git LFS object storage are unsupported. Capture refuses private files in Git history/index, common credential patterns, and configured project environment values in file/object contents. Private untracked paths such as `.env*`, `.npmrc`, SSH keys, and credential directories are excluded and listed in the inspector. This detection cannot identify every possible embedded secret: keep credentials out of source files and history. Stop terminal commands and other external writers before capture; detected concurrent edits fail capture instead of truncating it. Changes made after the selected checkpoint are not recovered on reconnect.
 
 ## Development notes
 

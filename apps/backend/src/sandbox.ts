@@ -4,10 +4,8 @@ import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "./config.js";
 import { githubTokenForUser } from "./github.js";
 import { isRepoUrl, projectEnvVars, shellQuote } from "./sanitize.js";
 import { canTransition } from "./lifecycle.js";
-import { automaticCheckpoint } from "./checkpoints.js";
-
+import { readWorkspaceHead } from "./workspace.js";
 import { runSandbox } from "./sandbox-command.js";
-
 export { runSandbox, type SandboxResult } from "./sandbox-command.js";
 
 const activeProvisioning = new Set<string>();
@@ -265,15 +263,18 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
       }
     }
 
+    const diffBaseCommit = await readWorkspaceHead(
+      sandbox,
+      existing.workspacePath || WORKSPACE_PATH,
+    ).catch(() => null);
     if (provisioningCanceled(sessionId)) {
       await killSandbox(sandbox.sandboxId);
       return false;
     }
     await prisma.projectSession.update({
       where: { id: sessionId },
-      data: { sandboxStatus: "ready", status: "queued", lastError: null },
+      data: { sandboxStatus: "ready", status: "queued", lastError: null, diffBaseCommit },
     });
-    await automaticCheckpoint(existing, sandbox);
     return true;
   } catch (error) {
     await prisma.projectSession.update({

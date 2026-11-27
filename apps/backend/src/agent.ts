@@ -1,22 +1,38 @@
-import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
+import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   hasToolCall,
   pruneMessages,
   stepCountIs,
   streamText,
-  type LanguageModel,
   type ModelMessage,
   type ToolSet,
 } from "ai";
 import { redactToolOutput, truncateOutput } from "./tool-output.js";
-import { LIMITS, TOOL_LOG_MAX_MESSAGES } from "./config.js";
+import { isChatEmulated, LIMITS, TOOL_LOG_MAX_MESSAGES } from "./config.js";
 
 export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 
+// emulate.config.yaml selects each stage by the tools exposed to the model.
+const EMULATED_TOOL_STAGES = [
+  ["write_file", "update_plan"],
+  [
+    "run_command",
+    "list_files",
+    "read_file",
+    "read_files",
+    "edit_file",
+    "search",
+    "share_file",
+    "web_search",
+    "web_fetch",
+  ],
+  ["update_plan", "ask_user"],
+];
+
 export function streamAgent<Tools extends ToolSet>(opts: {
   modelId: string;
-  apiKey: string;
+  apiKey?: string;
   baseURL?: string;
   workspacePath: string;
   repo: string | null;
@@ -27,9 +43,17 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   skills?: SkillSelection[];
   abortSignal?: AbortSignal;
 }) {
-  const MODEL = process.env.TESTING === "TRUE" ? createOpenAI({ baseURL: "http://localhost:4014/v1", apiKey: "test" }) : createOpenRouter({ apiKey: opts.apiKey, baseURL: opts.baseURL })(opts.modelId);
+  const emulated = isChatEmulated();
+  const model = emulated
+    ? createOpenAI({
+        baseURL: process.env.EMULATE_AI_BASE_URL?.trim() || "http://127.0.0.1:4014/v1",
+        apiKey: "test",
+      }).chat(opts.modelId)
+    : createOpenRouter({ apiKey: opts.apiKey, baseURL: opts.baseURL })(opts.modelId);
+  // A submitted questionnaire resumes with its tool result as the last message.
+  const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
   return streamText({
-    model: MODEL as LanguageModel,
+    model,
     system: buildSystemPrompt(
       opts.workspacePath,
       opts.repo,
@@ -38,7 +62,14 @@ export function streamAgent<Tools extends ToolSet>(opts: {
       opts.skills,
     ),
     messages: opts.modelHistory,
-    prepareStep: ({ messages }) => ({ messages: compactToolContext(messages) }),
+    prepareStep: ({ messages, stepNumber }) => ({
+      messages: compactToolContext(messages),
+      activeTools: emulated
+        ? (resumesQuestion ? [] : (EMULATED_TOOL_STAGES[stepNumber] ?? [])).filter((name) =>
+            Object.hasOwn(opts.tools, name),
+          )
+        : undefined,
+    }),
     tools: opts.tools,
     stopWhen: AGENT_STOP,
     abortSignal: opts.abortSignal,

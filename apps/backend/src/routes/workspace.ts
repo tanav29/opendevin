@@ -181,10 +181,16 @@ router.get("/api/sessions/:id/diff", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
   const persisted = owner.lastDiff || "";
   const persistedAt = owner.lastDiffAt || null;
+  const saved = {
+    diff: persisted,
+    truncated: owner.lastDiffTruncated ?? false,
+    persisted: true,
+    persistedAt,
+  };
+  if (req.query.saved === "1") return res.json(saved);
   const recoveryPending = hasUnrestoredWorkspace(owner.lastError) && Boolean(persisted);
   if (!owner.sandboxId) {
-    if (persisted)
-      return res.json({ diff: persisted, truncated: true, persisted: true, persistedAt });
+    if (persistedAt || persisted) return res.json(saved);
     const reason = sandboxNotReadyReason(owner.sandboxStatus, owner.lastError);
     return res.status(409).json({ error: `Changes unavailable: ${reason}` });
   }
@@ -193,40 +199,14 @@ router.get("/api/sessions/:id/diff", async (req, res) => {
     const { diff, truncated } = await readWorkspaceDiff(
       sandbox,
       owner.workspacePath || WORKSPACE_PATH,
+      recoveryPending ? null : owner.diffBaseCommit,
     );
     const recoveryPatch = recoveryPending ? { diff: persisted, capturedAt: persistedAt } : null;
-    if (diff) {
-      if (!recoveryPending) {
-        scheduleBackgroundTask(
-          prisma.projectSession
-            .update({
-              where: { id: owner.id },
-              data: { lastDiff: diff, lastDiffAt: new Date() },
-            })
-            .catch(() => undefined),
-        );
-      }
-      return res.json({ diff, truncated, persisted: false, recoveryPatch });
-    }
-    if (recoveryPending) {
-      return res.json({ diff: "", truncated: false, persisted: false, recoveryPatch });
-    }
-    if (persisted) {
-      return res.json({ diff: persisted, truncated: true, persisted: true, persistedAt });
-    }
-    return res.json({ diff: "", truncated: false, persisted: false, recoveryPatch: null });
+    return res.json({ diff, truncated, persisted: false, recoveryPatch });
   } catch (error) {
+    if (persistedAt || persisted) return res.json(saved);
     console.error("Could not read workspace diff", error);
     const message = error instanceof Error ? error.message : "unknown error";
-    if (recoveryPending) {
-      return res.status(503).json({
-        error: `Changes unavailable: ${message}`,
-        recoveryPatch: { diff: persisted, capturedAt: persistedAt },
-      });
-    }
-    if (persisted) {
-      return res.json({ diff: persisted, truncated: true, persisted: true, persistedAt });
-    }
     return res.status(503).json({ error: `Changes unavailable: ${message}` });
   }
 });
@@ -369,8 +349,7 @@ router.post("/api/sessions/:id/revert", async (req, res) => {
     const checkout = await run(`git checkout -- ${shellQuote(rel)}`);
     const clean = await run(`git clean -f -- ${shellQuote(rel)}`);
     if (checkout.exitCode === 0 || clean.exitCode === 0) {
-      // Refresh rather than clear: other changed files may still exist, and an
-      // An empty lastDiff marks a clean workspace.
+      // A revert can leave other changes in the session diff.
       scheduleBackgroundTask(snapshotWorkspaceDiff(owner.id).catch(() => undefined));
       return res.json({ ok: true, path: rel });
     }

@@ -96,17 +96,12 @@ async function runCheckpoint(
   return result;
 }
 
-export async function saveCheckpoint(
-  owner: Owner,
-  sandbox: Sandbox,
-  label: string,
-  kind = "manual",
-) {
+export async function saveCheckpoint(owner: Owner, sandbox: Sandbox, label: string) {
   if (owner.workspacePath !== WORKSPACE_PATH)
     throw new HttpError(422, "Only the managed workspace path supports checkpoints.");
   if (
-    kind === "manual" &&
-    (await prisma.workspaceCheckpoint.count({ where: { sessionId: owner.id, kind } })) >= 20
+    (await prisma.workspaceCheckpoint.count({ where: { sessionId: owner.id, kind: "manual" } })) >=
+    20
   ) {
     throw new HttpError(
       409,
@@ -129,7 +124,6 @@ export async function saveCheckpoint(
       data: {
         sessionId: owner.id,
         label: label.slice(0, 100),
-        kind,
         ...metadata,
         exclusions: JSON.stringify(metadata.exclusions),
         payload: new Uint8Array(payload),
@@ -140,18 +134,6 @@ export async function saveCheckpoint(
       where: { id: owner.id },
       data: { checkpointError: null },
     });
-    if (kind === "automatic") {
-      const old = await prisma.workspaceCheckpoint.findMany({
-        where: { sessionId: owner.id, kind },
-        orderBy: { createdAt: "desc" },
-        skip: 10,
-        select: { id: true },
-      });
-      if (old.length)
-        await prisma.workspaceCheckpoint.deleteMany({
-          where: { id: { in: old.map((c) => c.id) } },
-        });
-    }
     return saved;
   } finally {
     await runSandbox(
@@ -159,23 +141,6 @@ export async function saveCheckpoint(
       `rm -f -- ${shellQuote(temp)} ${shellQuote(`${temp}.secrets`)}`,
       "/tmp",
     ).catch(() => undefined);
-  }
-}
-
-export async function automaticCheckpoint(owner: Owner, sandbox: Sandbox): Promise<void> {
-  if (workspaceLocked(owner) || owner.archivedAt) return;
-  try {
-    await saveCheckpoint(owner, sandbox, "Automatic recovery", "automatic");
-  } catch (error) {
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: {
-        checkpointError:
-          error instanceof HttpError
-            ? error.message
-            : "Automatic checkpoint failed. Previous checkpoints are retained.",
-      },
-    });
   }
 }
 
@@ -243,7 +208,7 @@ export async function createCheckpointSandbox(
   }
 }
 
-export async function createFreshSessionSandbox(owner: Owner): Promise<string> {
+export async function createFreshSessionSandbox(owner: Owner) {
   // Reuse normal provisioning/setup without changing the original session on failure.
   const candidate = await prisma.projectSession.create({
     data: {
@@ -267,7 +232,7 @@ export async function createFreshSessionSandbox(owner: Owner): Promise<string> {
         "Fresh sandbox provisioning failed. The previous workspace and recovery data were retained.",
       );
     await prisma.projectSession.delete({ where: { id: candidate.id } });
-    return sandboxId;
+    return { sandboxId, diffBaseCommit: result.diffBaseCommit };
   } catch (error) {
     if (sandboxId) await killSandbox(sandboxId);
     await prisma.projectSession.delete({ where: { id: candidate.id } }).catch(() => undefined);

@@ -205,6 +205,18 @@ test("Express routes handle errors, ownership, and sandbox reconnects", async (t
       assert.equal(killed, 0);
     },
   );
+  await t.test("serves the saved session patch when the sandbox is unavailable", async () => {
+    const response = await request("/api/sessions/session/diff");
+    assert.deepEqual(response, {
+      status: 200,
+      body: {
+        diff: owner!.lastDiff,
+        truncated: false,
+        persisted: true,
+        persistedAt: (owner!.lastDiffAt as Date).toISOString(),
+      },
+    });
+  });
   await t.test("also requires confirmation for a clean workspace", async () => {
     owner!.lastDiff = "";
     const response = await reconnect();

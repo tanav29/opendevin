@@ -13,10 +13,11 @@ import {
 import {
   ensureSkillsIgnored,
   hasUnrestoredWorkspace,
+  readWorkspaceHead,
   snapshotWorkspaceDiff,
   withContinuityWarning,
 } from "../workspace.js";
-import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
+import { isChatEmulated, LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
 import { ownedSession, routeParam } from "../http.js";
 import { loadToolLog, parseSkillsBlock } from "../agent.js";
 import { connectSandboxTools } from "../tools.js";
@@ -57,7 +58,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
   }
   const configured = resolveChatModel();
   const modelId = owner.model || configured.modelId;
-  if (!configured.apiKey) {
+  if (!configured.apiKey && !isChatEmulated()) {
     const error = "The agent could not start because OPENROUTER_API_KEY is not configured.";
     await prisma.projectSession.update({
       where: { id: owner.id },
@@ -128,6 +129,18 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     }
     const { tools, projectInstructions, sandbox } = connected;
     controller.signal.throwIfAborted();
+    if (!owner.diffBaseCommit && !hasUnrestoredWorkspace(owner.lastError)) {
+      const diffBaseCommit = await readWorkspaceHead(
+        sandbox,
+        owner.workspacePath || WORKSPACE_PATH,
+      ).catch(() => null);
+      if (diffBaseCommit) {
+        await prisma.projectSession.updateMany({
+          where: { id: owner.id, sandboxId: owner.sandboxId, diffBaseCommit: null },
+          data: { diffBaseCommit },
+        });
+      }
+    }
     const selectedSkills = questionAnswer ? [] : parseSkillsBlock(prompt);
     if (selectedSkills.length > 0) {
       // Keep skills.sh files out of version control from the moment the

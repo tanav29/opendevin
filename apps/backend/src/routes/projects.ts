@@ -244,7 +244,7 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       workspacePath: WORKSPACE_PATH,
       branch,
       baseBranch: branch,
-      model: resolveChatModel().modelId,
+      model: settings?.defaultModel || resolveChatModel().modelId,
       toolLog: JSON.stringify([{ role: "user", content: message }]),
       messages: { create: { role: "user", content: message } },
     },

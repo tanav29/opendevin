@@ -19,8 +19,7 @@ test(
     // Explicit opt-in: never run storage tests against the application's configured database.
     process.env.DATABASE_URL = testUrl;
     const { prisma } = await import("../src/db/prisma.js");
-    const { automaticCheckpoint, findCheckpoint, lockWorkspace, saveCheckpoint } =
-      await import("../src/checkpoints.js");
+    const { findCheckpoint, lockWorkspace, saveCheckpoint } = await import("../src/checkpoints.js");
     const dir = await mkdtemp(join(tmpdir(), "checkpoint-storage-"));
     const root = join(dir, "workspace");
     await mkdir(root);
@@ -99,12 +98,11 @@ test(
     );
     await writeFile(join(root, ".env"), "PRIVATE=not captured");
     await git("add", ".env");
-    await automaticCheckpoint(owner, sandbox);
-    assert.equal(await prisma.workspaceCheckpoint.count({ where: { sessionId: owner.id } }), 1);
-    assert.match(
-      (await prisma.projectSession.findUniqueOrThrow({ where: { id: owner.id } })).checkpointError!,
+    await assert.rejects(
+      saveCheckpoint(owner, sandbox, "Unsafe checkpoint"),
       /history\/index contains/,
     );
+    assert.equal(await prisma.workspaceCheckpoint.count({ where: { sessionId: owner.id } }), 1);
     const durable = await findCheckpoint(owner.id, saved.id);
     assert.ok(durable);
     await rm(root, { recursive: true });

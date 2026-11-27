@@ -1,0 +1,131 @@
+ai:
+  timing: { ttftMs: 200, chunkDelayMs: 30 }
+  rules:
+    - id: chat-error
+      match: { stream: true, textContains: "emulate:error", tool: write_file }
+      error: { status: 400, message: "Emulate injected a chat error." }
+
+    - id: chat-stop
+      match: { stream: true, textContains: "emulate:stop", tool: write_file }
+      timing: { ttftMs: 15000 }
+      reply:
+        - { type: text, text: "Emulate finished the delayed reply." }
+
+    - id: chat-write
+      match: { stream: true, tool: write_file, hasToolResult: false }
+      reply:
+        - { type: text, text: "I’ll set up sample files and check the workspace tools." }
+        - type: tool_call
+          name: update_plan
+          arguments:
+            tasks:
+              - { title: Write sample files, status: in_progress }
+              - { title: Exercise workspace tools, status: pending }
+              - { title: Collect tool results, status: pending }
+        - type: tool_call
+          name: write_file
+          arguments: { path: .opendevin-emulate/report.md, content: "# Emulate report\n\nSample report for download.\n" }
+        - type: tool_call
+          name: write_file
+          arguments: { path: .opendevin-emulate/notes.txt, content: "Sample notes.\n" }
+        - type: tool_call
+          name: write_file
+          arguments: { path: .opendevin-emulate/status.txt, content: "Status: draft\n" }
+
+    - id: chat-inspect
+      match: { stream: true, tool: read_files, hasToolResult: true }
+      reply:
+        - { type: text, text: "The fixtures are written. I’ll exercise file reads, editing, search, downloads, and the web tools." }
+        - type: tool_call
+          name: run_command
+          arguments:
+            command: "test -f .opendevin-emulate/report.md && printf 'Fixture directory ready\\n' && sleep 1 && printf 'Setup complete\\n'"
+        - type: tool_call
+          name: run_command
+          arguments:
+            command: "printf 'Intentional sample failure\\n' >&2; exit 1"
+        - type: tool_call
+          name: list_files
+          arguments: { path: .opendevin-emulate, pattern: "*" }
+        - type: tool_call
+          name: read_file
+          arguments: { path: .opendevin-emulate/report.md }
+        - type: tool_call
+          name: read_file
+          arguments: { path: .opendevin-emulate/missing.txt }
+        - type: tool_call
+          name: read_files
+          arguments:
+            files:
+              - { path: .opendevin-emulate/report.md }
+              - { path: .opendevin-emulate/notes.txt }
+        - type: tool_call
+          name: edit_file
+          arguments: { path: .opendevin-emulate/status.txt, old_string: "Status: draft", new_string: "Status: reviewed" }
+        - type: tool_call
+          name: search
+          arguments: { dir: .opendevin-emulate, glob: "*.md", pattern: Sample }
+        - type: tool_call
+          name: share_file
+          arguments: { path: .opendevin-emulate/report.md }
+        - type: tool_call
+          name: web_search
+          arguments: { query: "IANA example domains", limit: 2 }
+        - type: tool_call
+          name: web_fetch
+          arguments: { url: "https://example.com/" }
+
+    - id: chat-question
+      match: { stream: true, textContains: "emulate:question", tool: ask_user, hasToolResult: true }
+      reply:
+        - &finish_plan
+          type: tool_call
+          name: update_plan
+          arguments:
+            tasks:
+              - { title: Write sample files, status: done }
+              - { title: Exercise workspace tools, status: done }
+              - { title: Collect tool results, status: done }
+        - { type: text, text: "Choose a report format to continue the test." }
+        - type: tool_call
+          name: ask_user
+          arguments:
+            question: "Which report format should the sample use?"
+            options: ["Markdown", "Plain text"]
+
+    - id: chat-plan
+      match: { stream: true, tool: update_plan, hasToolResult: true }
+      reply: [*finish_plan]
+
+    - id: chat-summary
+      match: { stream: true, hasToolResult: true }
+      variants:
+        - reply:
+            - { type: text, text: "## Workspace walkthrough\n\nHere’s a sample summary from Emulate.\n\n" }
+            - &report
+              type: text
+              text: |-
+                The **sample report** and its download card exercise the chat renderer.
+
+                - Expand a tool card to review its output.
+                - Check the failed command and the missing-file result.
+
+                | Fixture | Purpose |
+                | --- | --- |
+                | `report.md` | File download |
+                | `status.txt` | In-place edit |
+
+                > These are sample workspace results.
+
+                ```sh
+                cat .opendevin-emulate/report.md
+                ```
+
+                [Example Domain](https://example.com/)
+
+                <div data-suggestions='["Run the fixture again","Try emulate:question"]'>
+
+                </div>
+        - reply:
+            - { type: text, text: "## Fixture review\n\nEmulate has a different sample summary for this run.\n\n" }
+            - *report

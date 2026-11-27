@@ -1,9 +1,8 @@
 import { Sandbox } from "e2b";
 import { prisma } from "./db/prisma.js";
 import { DIFF_MAX_BYTES, MAX_UNTRACKED_FILES, WORKSPACE_PATH } from "./config.js";
-import { runSandbox } from "./sandbox.js";
+import { runSandbox } from "./sandbox-command.js";
 import { shellQuote } from "./sanitize.js";
-import { automaticCheckpoint } from "./checkpoints.js";
 
 export const FRESH_CLONE_WARNING =
   "Fresh sandbox created; the previous workspace was not restored. Review the saved patch before continuing.";
@@ -25,12 +24,17 @@ function truncateAtFileBoundary(diff: string): string {
   return cut <= 0 ? diff.slice(0, DIFF_MAX_BYTES) : diff.slice(0, cut);
 }
 
-// Full workspace diff: tracked changes (`git diff HEAD`) plus untracked new
-// files, which `git diff HEAD` silently omits. Each untracked file is diffed
-// against /dev/null so the result stays a parseable unified patch.
+export async function readWorkspaceHead(sandbox: Sandbox, cwd: string): Promise<string | null> {
+  const head = await runSandbox(sandbox, "git rev-parse --verify HEAD", cwd);
+  return head.exitCode === 0 ? head.stdout.trim() : null;
+}
+
+// Compare with a fixed commit for session review, or with HEAD for publishing.
+// Git omits untracked files, so diff each one against /dev/null.
 export async function readWorkspaceDiff(
   sandbox: Sandbox,
   cwd: string,
+  baseCommit?: string | null,
 ): Promise<{ diff: string; truncated: boolean }> {
   const run = (command: string) => runSandbox(sandbox, command, cwd);
 
@@ -42,13 +46,16 @@ export async function readWorkspaceDiff(
   }
 
   let tracked = "";
-  const head = await run("git diff HEAD --no-color");
+  const diffOptions = "--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/";
+  const head = await run(`git diff ${diffOptions} ${shellQuote(baseCommit || "HEAD")} --`);
   if (head.exitCode === 0 || head.exitCode === 1) {
     tracked = head.stdout || "";
+  } else if (baseCommit) {
+    throw new Error("The session's starting commit is unavailable.");
   } else {
     const [staged, unstaged] = await Promise.all([
-      run("git diff --cached --no-color"),
-      run("git diff --no-color"),
+      run(`git diff --cached ${diffOptions}`),
+      run(`git diff ${diffOptions}`),
     ]);
     if (staged.exitCode <= 1 && unstaged.exitCode <= 1) {
       tracked = [staged.stdout || "", unstaged.stdout || ""].filter(Boolean).join("\n");
@@ -57,60 +64,56 @@ export async function readWorkspaceDiff(
     }
   }
 
-  let untrackedNames: string[] = [];
   const listed = await run("git ls-files --others --exclude-standard -z");
-  if (listed.exitCode === 0) {
-    untrackedNames = (listed.stdout || "").split("\0").filter((name) => name.length > 0);
-  }
+  if (listed.exitCode !== 0) throw new Error("Could not list untracked workspace files.");
+  const untrackedNames = listed.stdout.split("\0").filter(Boolean);
   let truncated = untrackedNames.length > MAX_UNTRACKED_FILES;
-  untrackedNames = untrackedNames.slice(0, MAX_UNTRACKED_FILES);
 
-  const patches: string[] = [];
-  if (tracked) patches.push(tracked.endsWith("\n") ? tracked : `${tracked}\n`);
-  for (const name of untrackedNames) {
-    const out = await run(`git diff --no-index --no-color -- /dev/null ${shellQuote(name)}`);
-    let patch = out.stdout || "";
-    if (!patch) {
-      patch = `new file mode 100644\n--- /dev/null\n+++ b/${name}\n`;
-    }
-    const lines = patch.split("\n");
-    if (lines[0]?.startsWith("diff --git ")) lines[0] = `diff --git a/${name} b/${name}`;
-    else lines.unshift(`diff --git a/${name} b/${name}`);
-    for (let i = 1; i < lines.length && i <= 6; i++) {
-      if (lines[i]?.startsWith("--- ")) lines[i] = "--- /dev/null";
-      else if (lines[i]?.startsWith("+++ ")) lines[i] = `+++ b/${name}`;
-    }
-    patches.push(`${lines.join("\n").trimEnd()}\n`);
-    if (patches.join("").length > DIFF_MAX_BYTES) {
+  let diff = tracked;
+  for (const name of untrackedNames.slice(0, MAX_UNTRACKED_FILES)) {
+    if (diff.length > DIFF_MAX_BYTES) {
       truncated = true;
       break;
     }
+    const out = await run(`git diff --no-index ${diffOptions} -- /dev/null ${shellQuote(name)}`);
+    if (out.exitCode > 1) throw new Error("Could not diff an untracked workspace file.");
+    diff += out.stdout;
   }
 
-  const combined = patches.join("");
-  if (combined.length <= DIFF_MAX_BYTES && !truncated) return { diff: combined, truncated: false };
-  return { diff: truncateAtFileBoundary(combined), truncated: true };
+  return {
+    diff: truncateAtFileBoundary(diff),
+    truncated: truncated || diff.length > DIFF_MAX_BYTES,
+  };
 }
 
 // Best-effort diff snapshot so the Changes tab survives sandbox expiry. The
 // caller owns the final lifecycle status; failures must not silently become idle.
 export async function snapshotWorkspaceDiff(sessionId: string): Promise<void> {
-  const session = await prisma.projectSession.findUnique({
-    where: { id: sessionId },
-    include: { project: true },
-  });
+  const session = await prisma.projectSession.findUnique({ where: { id: sessionId } });
   if (!session?.sandboxId) return;
   // A confirmed replacement leaves the previous review-only patch authoritative
   // until the user explicitly acts on it. Never overwrite it with fresh-clone state.
   if (hasUnrestoredWorkspace(session.lastError)) return;
   try {
+    const capturedAt = new Date();
     const sandbox = await Sandbox.connect(session.sandboxId);
-    const { diff } = await readWorkspaceDiff(sandbox, session.workspacePath || WORKSPACE_PATH);
-    await prisma.projectSession.update({
-      where: { id: sessionId },
-      data: { lastDiff: diff, lastDiffAt: new Date() },
+    const cwd = session.workspacePath || WORKSPACE_PATH;
+    const diffBaseCommit = session.diffBaseCommit ?? (await readWorkspaceHead(sandbox, cwd));
+    const { diff, truncated } = await readWorkspaceDiff(sandbox, cwd, diffBaseCommit);
+    await prisma.projectSession.updateMany({
+      where: {
+        id: sessionId,
+        sandboxId: session.sandboxId,
+        diffBaseCommit: session.diffBaseCommit,
+        OR: [{ lastDiffAt: null }, { lastDiffAt: { lt: capturedAt } }],
+      },
+      data: {
+        diffBaseCommit,
+        lastDiff: diff,
+        lastDiffAt: capturedAt,
+        lastDiffTruncated: truncated,
+      },
     });
-    await automaticCheckpoint(session, sandbox);
   } catch {
     // Unreachable sandbox: keep the last known diff and let the caller set state.
   }

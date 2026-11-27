@@ -14,7 +14,7 @@ import {
   trimToolLog,
   type SkillSelection,
 } from "./agent.js";
-import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "./config.js";
+import { isChatEmulated, LIMITS, resolveChatModel, WORKSPACE_PATH } from "./config.js";
 import { connectSandboxTools, SHARED_FILE_PREFIX, type SandboxToolset } from "./tools.js";
 import {
   hasUnrestoredWorkspace,
@@ -69,6 +69,7 @@ export async function pipeAgentUIMessageStream(
   secrets: string[] = [],
   onTool?: (activity: ToolActivity) => void,
 ): Promise<void> {
+  const turnSettled = Promise.withResolvers<void>();
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       try {
@@ -91,11 +92,18 @@ export async function pipeAgentUIMessageStream(
       } catch (error) {
         await onError?.(error);
         throw error;
+      } finally {
+        turnSettled.resolve();
       }
     },
     onError: (error) => (error instanceof Error ? error.message : "The agent run failed."),
   });
-  await pipeUIMessageStreamToResponse({ response: res, stream });
+  try {
+    await pipeUIMessageStreamToResponse({ response: res, stream });
+  } finally {
+    // A client disconnect can close the response while the agent is still running.
+    await turnSettled.promise;
+  }
 }
 
 function questionPayload(input: unknown, toolCallId?: string): string {
@@ -450,7 +458,7 @@ export function startAgentTurn(
   sessionId: string,
   opts: {
     modelId: string;
-    apiKey: string;
+    apiKey?: string;
     workspacePath: string;
     repo: string | null;
     branch: string;
@@ -501,7 +509,7 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
 
     const configured = resolveChatModel();
     const modelId = session.model || configured.modelId;
-    if (!configured.apiKey) {
+    if (!configured.apiKey && !isChatEmulated()) {
       await prisma.projectSession.update({
         where: { id: sessionId },
         data: {

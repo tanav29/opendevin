@@ -286,7 +286,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   async function downloadRecoveryPatch() {
     try {
       const result = await api<{ diff?: string }>(
-        `/api/sessions/${sessionId}/diff`,
+        `/api/sessions/${sessionId}/diff?saved=1`,
         undefined,
         60_000,
       );
@@ -517,8 +517,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       </header>
       {status?.checkpointError && (
         <p role="alert" className="border-b px-4 py-2 text-xs text-destructive">
-          Automatic recovery is not current: {status.checkpointError} Open Checkpoints to inspect
-          saved copies.
+          {status.checkpointError} Open Checkpoints to inspect saved copies.
         </p>
       )}
       <div className="relative flex min-h-0 flex-1">

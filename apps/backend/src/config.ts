@@ -19,6 +19,10 @@ export const LIMITS = {
   routerJsonLimit: "1mb",
 } as const;
 
+export function isChatEmulated(): boolean {
+  return process.env.TESTING?.trim().toLowerCase() === "true";
+}
+
 export function resolveChatModel(): { modelId: string; apiKey: string | undefined } {
   const raw = process.env.MODEL?.trim() || "openai/gpt-4o-mini";
   const modelId = raw.includes("/") ? raw : `openai/${raw}`;
