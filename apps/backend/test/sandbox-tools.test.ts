@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Tool } from "ai";
 import { CommandExitError, type Sandbox } from "e2b";
 import { z } from "zod";
-import { sandboxTools } from "../src/tools.js";
+import { sandboxTools, workspaceTools } from "../src/tools.js";
 
 function fixture(
   content = "",
@@ -28,11 +28,17 @@ function fixture(
 
 const callOptions = { toolCallId: "test", messages: [] };
 
-async function execute<Input>(tool: Tool<Input, string>, input: unknown) {
+async function execute<Input>(tool: Tool<Input, string | { live: string }>, input: unknown) {
   const parsed = (tool.inputSchema as z.ZodType<Input>).parse(input);
   const result = await tool.execute!(parsed, callOptions);
-  assert.ok(typeof result === "string");
-  return result;
+  if (typeof result === "string") return result;
+  assert.ok(Symbol.asyncIterator in result);
+  let final: unknown;
+  for await (const output of result) {
+    final = output;
+  }
+  assert.ok(typeof final === "string");
+  return final;
 }
 
 test("reads targeted lines and supplies a continuation without silently losing later lines", async () => {
@@ -63,6 +69,39 @@ test("bounds large reads on line boundaries and identifies truncated long lines"
   const line = await execute(long.tools.read_file, input);
   assert.match(line, /output truncated/);
   assert.match(line, /end$/);
+});
+
+test("reads files concurrently and keeps input order and individual errors", async () => {
+  const first = Promise.withResolvers<string>();
+  const second = Promise.withResolvers<string>();
+  const started: string[] = [];
+  const { read_files } = workspaceTools({
+    run: async () => ({ exitCode: 0, stdout: "", stderr: "" }),
+    read: (path) => {
+      started.push(path);
+      return path === "first.ts" ? first.promise : second.promise;
+    },
+    write: async () => undefined,
+  });
+  const input = {
+    files: [
+      { path: "first.ts", start_line: 2, line_count: 1 },
+      { path: "missing.ts", start_line: 1, line_count: 200 },
+      { path: "../outside", start_line: 1, line_count: 200 },
+    ],
+  };
+  const result = read_files.execute!(input, callOptions);
+  assert.deepEqual(started, ["first.ts", "missing.ts"]);
+  second.reject(new Error("File missing"));
+  first.resolve("one\ntwo\nthree");
+  assert.deepEqual(await result, [
+    { path: "first.ts", output: "first.ts (2-2 of 3 lines)\n2: two\nContinue with start_line=3." },
+    { path: "missing.ts", error: "Could not read this file." },
+    {
+      path: "../outside",
+      output: "Invalid path: must be a workspace-relative file, without '..'.",
+    },
+  ]);
 });
 
 test("returns nonzero command status and retains the end of long failure logs", async () => {

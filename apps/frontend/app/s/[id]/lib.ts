@@ -1,3 +1,4 @@
+import type { ToolActivity } from "@/components/ai-elements/activity";
 export { API } from "@/lib/api";
 
 export type ProvisioningPhase =
@@ -44,6 +45,7 @@ export type SessionStatus = {
   lastError: string | null;
   status: string;
   lifecycle: LifecycleState;
+  commands?: ToolActivity[];
   repo: string | null;
   branch: string;
   createdAt: string;

@@ -1,9 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BrainIcon,
-  FileIcon, FilePenIcon, FolderTreeIcon, SearchIcon, Trash2Icon, ShareIcon, CircleHelpIcon,
+  FileIcon,
+  FilePenIcon,
+  FolderTreeIcon,
+  SearchIcon,
+  Trash2Icon,
+  ShareIcon,
+  CircleHelpIcon,
   CircleCheckIcon,
   CircleDotIcon,
   CircleIcon,
@@ -11,7 +17,6 @@ import {
   RouteIcon,
   TerminalIcon,
   WrenchIcon,
-  XIcon,
 } from "lucide-react";
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import {
@@ -26,6 +31,14 @@ import {
 } from "@/components/ui/trace";
 
 // Compositions from https://ui.shadcn.com/docs/ai-elements.
+export type ToolActivity = {
+  id: string;
+  name: string;
+  argument: string;
+  output?: string;
+  state: "running" | "complete" | "error";
+};
+
 export function Tool({
   name,
   argument,
@@ -39,7 +52,30 @@ export function Tool({
 }) {
   const running = state === "running";
   const failed = state === "error";
-  const Icon = ({ list_files: FolderTreeIcon, read_file: FileIcon, write_file: FilePenIcon, edit_file: FilePenIcon, delete_file: Trash2Icon, search: SearchIcon, run_command: TerminalIcon, share_file: ShareIcon, ask_user: CircleHelpIcon, Questionnaire: CircleHelpIcon } as Record<string, typeof WrenchIcon>)[name] ?? WrenchIcon;
+  const liveCommand = running && name === "run_command";
+  const log = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    if (liveCommand && follow.current && log.current) {
+      log.current.scrollTop = log.current.scrollHeight;
+    }
+  }, [liveCommand, output]);
+  const Icon =
+    (
+      {
+        list_files: FolderTreeIcon,
+        read_file: FileIcon,
+        read_files: FileIcon,
+        write_file: FilePenIcon,
+        edit_file: FilePenIcon,
+        delete_file: Trash2Icon,
+        search: SearchIcon,
+        run_command: TerminalIcon,
+        share_file: ShareIcon,
+        ask_user: CircleHelpIcon,
+        Questionnaire: CircleHelpIcon,
+      } as Record<string, typeof WrenchIcon>
+    )[name] ?? WrenchIcon;
   const line = (
     <TraceLine status={running ? "running" : failed ? "error" : undefined}>
       <TraceIcon>
@@ -66,11 +102,23 @@ export function Tool({
   return (
     <Trace>
       {output ? (
-        <TraceCollapsible defaultOpen={failed}>
+        <TraceCollapsible defaultOpen={failed || liveCommand}>
           <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
           <TraceCollapsibleContent>
             <CodeBlock size="sm" variant={failed ? "destructive" : "default"}>
-              <CodeBlockContent wrap className="max-h-64">
+              <CodeBlockContent
+                wrap
+                className="max-h-64"
+                ref={log}
+                onScroll={
+                  liveCommand
+                    ? ({ currentTarget }) => {
+                        const { scrollHeight, scrollTop, clientHeight } = currentTarget;
+                        follow.current = scrollHeight - scrollTop - clientHeight < 8;
+                      }
+                    : undefined
+                }
+              >
                 {output}
               </CodeBlockContent>
             </CodeBlock>

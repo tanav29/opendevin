@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { streamText, type TextStreamPart, type ToolSet } from "ai";
 import { convertArrayToReadableStream, MockLanguageModelV2 } from "ai/test";
-import type { Sandbox } from "e2b";
+import { CommandExitError, type CommandStartOpts, type Sandbox } from "e2b";
 import { AGENT_STOP, sanitizeToolHistory } from "../src/agent.js";
 import {
   activeTurns,
@@ -258,6 +258,99 @@ test("streams and replays redacted, bounded command activity with its exit statu
     if (output.length > 30000) assert.match(live, /output truncated/);
   }
 });
+
+test(
+  "delivers command logs before exit and associates overlapping calls with their own results",
+  {
+    timeout: 5000,
+  },
+  async () => {
+    const finish = Promise.withResolvers<void>();
+    const live = Promise.withResolvers<void>();
+    const model = new MockLanguageModelV2({
+      doStream: {
+        stream: convertArrayToReadableStream([
+          { type: "stream-start", warnings: [] },
+          {
+            type: "tool-call",
+            toolName: "read_files",
+            toolCallId: "read",
+            input: JSON.stringify({ files: [{ path: "src/one.ts" }, { path: "src/two.ts" }] }),
+          },
+          ...["first", "second"].map((command) => ({
+            type: "tool-call" as const,
+            toolCallId: command,
+            toolName: "run_command",
+            input: JSON.stringify({ command }),
+          })),
+          {
+            type: "finish",
+            finishReason: "tool-calls",
+            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          },
+        ]),
+      },
+    });
+    const sandbox = {
+      files: { read: async () => "file contents" },
+      commands: {
+        run: async (command: string, options: CommandStartOpts) => {
+          if (command === "first") {
+            options.onStdout?.("running-first\nhidden-");
+            options.onStdout?.("value\n-----BEGIN PRIVATE KEY-----\n");
+            options.onStdout?.("private-material\n-----END PRIVATE KEY-----\n");
+            options.onStderr?.("warning-first\n");
+            await finish.promise;
+            return { exitCode: 0, stdout: "final-first\nhidden-value", stderr: "" };
+          }
+          throw new CommandExitError({ exitCode: 2, stdout: "", stderr: "final-second" });
+        },
+      },
+    } as Sandbox;
+    const { read_files, run_command } = sandboxTools(sandbox, "/workspace", ["hidden-value"]);
+    const result = streamText({
+      model,
+      prompt: "Read two files and run both.",
+      tools: { read_files, run_command },
+    });
+    const updates: Array<{ argument: string; output?: string; state: string }> = [];
+    const streamed = drainAgentStream(
+      result,
+      () => undefined,
+      undefined,
+      ["hidden-value"],
+      (activity) => {
+        updates.push(activity);
+        if (activity.argument === "first" && activity.output?.includes("running-first"))
+          live.resolve();
+      },
+    );
+    try {
+      await live.promise;
+      const running = updates.find((update) => update.output?.includes("running-first"));
+      assert.equal(running?.state, "running");
+      assert.match(running?.output ?? "", /\[stderr\] warning-first/);
+      assert.doesNotMatch(running?.output ?? "", /hidden-|private-material/);
+      assert.equal(
+        updates.some((activity) => activity.argument === "first" && activity.state === "complete"),
+        false,
+      );
+    } finally {
+      finish.resolve();
+    }
+    const turn = await streamed;
+    assert.match(
+      turn.text,
+      /data-arg="src\/one.ts, src\/two.ts"(?:(?!<\/details>)[\s\S])*file contents/,
+    );
+    assert.match(turn.text, /data-arg="first"(?:(?!<\/details>)[\s\S])*final-first/);
+    assert.match(turn.text, /data-arg="second"(?:(?!<\/details>)[\s\S])*final-second/);
+    assert.ok(
+      updates.some((activity) => activity.argument === "second" && activity.state === "error"),
+    );
+    assert.doesNotMatch(JSON.stringify(turn.messages), /running-first|hidden-value/);
+  },
+);
 
 test("tool invocation errors have a distinct failure message", async () => {
   const result = await drainAgentStream(

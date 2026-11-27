@@ -1,11 +1,13 @@
 import { tool } from "ai";
 import { Sandbox } from "e2b";
+import { setTimeout } from "node:timers/promises";
+import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import { LIMITS, WORKSPACE_PATH } from "./config.js";
 import { sanitizeRel, shellQuote } from "./sanitize.js";
-import { runSandbox, type SandboxResult } from "./sandbox-command.js";
+import { runSandbox, type CommandOutput, type SandboxResult } from "./sandbox-command.js";
 import { webTools } from "./web-tools.js";
-import { truncateOutput } from "./tool-output.js";
+import { commandOutputTail, redactToolOutput, truncateOutput } from "./tool-output.js";
 
 export type SandboxToolset = ReturnType<typeof sandboxTools>;
 
@@ -17,6 +19,7 @@ export const SHARED_FILE_URL_TTL_SECONDS = 3600;
 export async function connectSandboxTools(
   sandboxId: string,
   workspacePath: string,
+  secrets: string[] = [],
 ): Promise<{ tools: SandboxToolset; projectInstructions: string; sandbox: Sandbox } | null> {
   if (!sandboxId) return null;
   try {
@@ -30,7 +33,7 @@ export async function connectSandboxTools(
       // Repositories without a root AGENTS.md use the default agent instructions.
     }
     return {
-      tools: sandboxTools(sandbox, cwd),
+      tools: sandboxTools(sandbox, cwd, secrets),
       projectInstructions,
       sandbox,
     };
@@ -39,15 +42,19 @@ export async function connectSandboxTools(
   }
 }
 
-export function sandboxTools(sandbox: Sandbox, workspacePath: string) {
+export function sandboxTools(sandbox: Sandbox, workspacePath: string, secrets: string[] = []) {
   const cwd = workspacePath || WORKSPACE_PATH;
   return {
     ...webTools(),
-    ...workspaceTools({
-      run: (command, timeoutMs) => runSandbox(sandbox, command, cwd, timeoutMs),
-      read: (path) => sandbox.files.read(`${cwd}/${path}`),
-      write: (path, content) => sandbox.files.write(`${cwd}/${path}`, content),
-    }),
+    ...workspaceTools(
+      {
+        run: (command, timeoutMs, onOutput) =>
+          runSandbox(sandbox, command, cwd, timeoutMs, undefined, onOutput),
+        read: (path) => sandbox.files.read(`${cwd}/${path}`),
+        write: (path, content) => sandbox.files.write(`${cwd}/${path}`, content),
+      },
+      secrets,
+    ),
 
     ask_user: tool({
       description:
@@ -105,11 +112,46 @@ export function sandboxTools(sandbox: Sandbox, workspacePath: string) {
   };
 }
 
-export function workspaceTools(workspace: {
-  run: (command: string, timeoutMs?: number) => Promise<SandboxResult>;
-  read: (path: string) => Promise<string>;
-  write: (path: string, content: string) => Promise<unknown>;
-}) {
+const fileReadInput = z.object({
+  path: z.string().describe("Relative file path, e.g. 'package.json'"),
+  start_line: z.number().int().min(1).default(1),
+  line_count: z.number().int().min(1).max(500).default(200),
+});
+
+export function workspaceTools(
+  workspace: {
+    run: (command: string, timeoutMs?: number, onOutput?: CommandOutput) => Promise<SandboxResult>;
+    read: (path: string) => Promise<string>;
+    write: (path: string, content: string) => Promise<unknown>;
+  },
+  secrets: string[] = [],
+) {
+  async function readFile(
+    { path, start_line, line_count }: z.output<typeof fileReadInput>,
+    maxChars: number = LIMITS.toolFileReadChars,
+  ) {
+    const rel = sanitizeRel(path);
+    if (rel === null || rel === "")
+      return "Invalid path: must be a workspace-relative file, without '..'.";
+    const content = await workspace.read(rel);
+    const lines = content.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    if (!lines.length) return `${rel}: empty file.`;
+    if (start_line > lines.length) return `${rel}: ${lines.length} lines; start_line is past EOF.`;
+    const selected: string[] = [];
+    let chars = 0;
+    for (let i = start_line - 1; i < Math.min(lines.length, start_line - 1 + line_count); i++) {
+      const line = `${i + 1}: ${lines[i]}`;
+      if (selected.length && chars + line.length + 1 > maxChars) break;
+      selected.push(truncateOutput(line, maxChars));
+      chars += line.length + 1;
+    }
+    const end = start_line + selected.length - 1;
+    return (
+      `${rel} (${start_line}-${end} of ${lines.length} lines)\n${selected.join("\n")}` +
+      (end < lines.length ? `\nContinue with start_line=${end + 1}.` : "")
+    );
+  }
   // Preserve search errors through the output-limiting pipe.
   async function discover(command: string, limit: number) {
     const result = await workspace.run(
@@ -150,33 +192,23 @@ export function workspaceTools(workspace: {
     read_file: tool({
       description:
         "Read a workspace text file with line numbers. Use start_line/line_count for targeted reads; line numbers are not file content.",
-      inputSchema: z.object({
-        path: z.string().describe("Relative file path, e.g. 'package.json'"),
-        start_line: z.number().int().min(1).default(1),
-        line_count: z.number().int().min(1).max(500).default(200),
-      }),
-      execute: async ({ path, start_line, line_count }) => {
-        const rel = sanitizeRel(path);
-        if (rel === null || rel === "")
-          return "Invalid path: must be a workspace-relative file, without '..'.";
-        const content = await workspace.read(rel);
-        const lines = content.split(/\r?\n/);
-        if (lines.at(-1) === "") lines.pop();
-        if (!lines.length) return `${rel}: empty file.`;
-        if (start_line > lines.length)
-          return `${rel}: ${lines.length} lines; start_line is past EOF.`;
-        const selected: string[] = [];
-        let chars = 0;
-        for (let i = start_line - 1; i < Math.min(lines.length, start_line - 1 + line_count); i++) {
-          const line = `${i + 1}: ${lines[i]}`;
-          if (selected.length && chars + line.length + 1 > LIMITS.toolFileReadChars) break;
-          selected.push(truncateOutput(line, LIMITS.toolFileReadChars));
-          chars += line.length + 1;
-        }
-        const end = start_line + selected.length - 1;
-        return (
-          `${rel} (${start_line}-${end} of ${lines.length} lines)\n${selected.join("\n")}` +
-          (end < lines.length ? `\nContinue with start_line=${end + 1}.` : "")
+      inputSchema: fileReadInput,
+      execute: (input) => readFile(input),
+    }),
+    read_files: tool({
+      description:
+        "Read 2–8 independent workspace text files or line ranges concurrently. Prefer this when several paths are known. Returns a result per entry in input order with a shared output budget.",
+      inputSchema: z.object({ files: z.array(fileReadInput).min(2).max(8) }),
+      execute: async ({ files }) => {
+        const maxChars = Math.floor(LIMITS.toolFileReadChars / files.length);
+        return Promise.all(
+          files.map(async (file) => {
+            try {
+              return { path: file.path, output: await readFile(file, maxChars) };
+            } catch {
+              return { path: file.path, error: "Could not read this file." };
+            }
+          }),
         );
       },
     }),
@@ -188,15 +220,47 @@ export function workspaceTools(workspace: {
         timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
         max_output_chars: z.number().int().min(500).max(LIMITS.toolStdoutChars).default(6000),
       }),
-      execute: async ({ command, timeoutMs, max_output_chars }) => {
-        const result = await workspace.run(command, timeoutMs);
-        return (
-          `exit=${result.exitCode}` +
-          (result.stdout ? `\nstdout:\n${truncateOutput(result.stdout, max_output_chars)}` : "") +
-          (result.stderr
-            ? `\nstderr:\n${truncateOutput(result.stderr, LIMITS.toolStderrChars)}`
-            : "")
-        );
+      execute: async function* ({ command, timeoutMs, max_output_chars }) {
+        const log = commandOutputTail(max_output_chars, secrets);
+        let update = Promise.withResolvers<void>();
+        // Settle the promise even if the generator is paused while yielding a preview.
+        const finished = workspace
+          .run(command, timeoutMs, (stream, chunk) => {
+            log.append(stream, chunk);
+            update.resolve();
+          })
+          .then(
+            (result) => ({ result }),
+            (error: unknown) => ({ error }),
+          );
+        let last = "";
+        while (true) {
+          const outcome = await Promise.race([finished, update.promise]);
+          if (outcome) {
+            if ("error" in outcome) throw outcome.error;
+            const { exitCode } = outcome.result;
+            const stdout = redactToolOutput(
+              stripVTControlCharacters(outcome.result.stdout),
+              secrets,
+            );
+            const stderr = redactToolOutput(
+              stripVTControlCharacters(outcome.result.stderr),
+              secrets,
+            );
+            yield (
+              `exit=${exitCode}` +
+                (stdout ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}` : "") +
+                (stderr ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}` : "")
+            );
+            return;
+          }
+          update = Promise.withResolvers<void>();
+          const output = log.read();
+          if (output === last) continue;
+          last = output;
+          yield { live: output };
+          await Promise.race([finished, setTimeout(100)]);
+        }
       },
     }),
     write_file: tool({

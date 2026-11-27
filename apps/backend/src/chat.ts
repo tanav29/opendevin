@@ -27,13 +27,34 @@ import { projectEnvVars } from "./sanitize.js";
 import type { TurnKind } from "./lifecycle.js";
 import { workspaceOperations } from "./lifecycle.js";
 
-export type ActiveTurn = { controller: AbortController; kind: TurnKind };
+type ToolActivity = {
+  id: string;
+  name: string;
+  argument: string;
+  output?: string;
+  state: "running" | "complete" | "error";
+};
+type ActiveTurn = {
+  controller: AbortController;
+  kind: TurnKind;
+  commands: Map<string, ToolActivity>;
+};
 export const activeTurns = new Map<string, ActiveTurn>();
+
+export function recordCommandActivity(sessionId: string, controller: AbortController) {
+  return (activity: ToolActivity) => {
+    if (activity.name !== "run_command") return;
+    const turn = activeTurns.get(sessionId);
+    if (turn?.controller !== controller) return;
+    turn.commands.set(activity.id, activity);
+    if (turn.commands.size > 8) turn.commands.delete(turn.commands.keys().next().value!);
+  };
+}
 
 export function claimAgentTurn(sessionId: string, kind: TurnKind): AbortController | null {
   if (activeTurns.has(sessionId) || workspaceOperations.has(sessionId)) return null;
   const controller = new AbortController();
-  activeTurns.set(sessionId, { controller, kind });
+  activeTurns.set(sessionId, { controller, kind, commands: new Map() });
   return controller;
 }
 
@@ -46,6 +67,7 @@ export async function pipeAgentUIMessageStream(
   onPlan?: (tasksJson: string) => void,
   onError?: (error: unknown) => Promise<void>,
   secrets: string[] = [],
+  onTool?: (activity: ToolActivity) => void,
 ): Promise<void> {
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
@@ -57,6 +79,10 @@ export async function pipeAgentUIMessageStream(
           (delta) => writer.write({ type: "text-delta", id, delta }),
           onPlan,
           secrets,
+          (activity) => {
+            onTool?.(activity);
+            writer.write({ type: "data-tool-activity", id: activity.id, data: activity });
+          },
         );
         await onFinish(turn);
         writer.write({ type: "text-end", id });
@@ -125,7 +151,14 @@ function toolArgument(name: string, input: unknown, secrets: string[]): string {
     ask_user: "question",
     share_file: "path",
   };
-  const preferred = record[preferredKey[name]];
+  const batchPaths = Array.isArray(record.files)
+    ? record.files.flatMap((file: unknown) =>
+        file && typeof file === "object" && "path" in file && typeof file.path === "string"
+          ? [file.path]
+          : [],
+      )
+    : [];
+  const preferred = name === "read_files" ? batchPaths.join(", ") : record[preferredKey[name]];
   const fallback = Object.values(record).find((value) => typeof value === "string");
   const value =
     typeof preferred === "string" ? preferred : typeof fallback === "string" ? fallback : "";
@@ -143,8 +176,12 @@ export function toolCallMarker(
     return `\n\n<div data-question='${questionPayload(input, toolCallId)}'>\n\n`;
   if (name === "update_plan") return `\n\n<div data-plan='${planPayload(input)}'>\n\n`;
   if (name === "share_file") return "";
-  const argument = escapeMarkerAttribute(toolArgument(name, input, secrets));
-  return `\n\n<details data-tool="call" data-arg="${argument}"><summary>${name}</summary>\n\n`;
+  return activityMarker(name, toolArgument(name, input, secrets));
+}
+
+function activityMarker(name: string, argument: string, id?: string) {
+  const idAttribute = id ? ` data-tool-id="${id}"` : "";
+  return `\n\n<details data-tool="call" data-arg="${escapeMarkerAttribute(argument)}"${idAttribute}><summary>${name}</summary>\n\n`;
 }
 
 export function fileMarker(payloadJson: string): string {
@@ -158,12 +195,24 @@ export function toolDoneMarker(
   secrets: string[] = [],
 ): string {
   if (name === "ask_user" || name === "update_plan") return `\n</div>\n\n`;
-  if (partType === "tool-error")
-    return `\n<div data-tool-status="failed"></div>\n<div data-tool-output='"Tool invocation failed."'></div>\n\n</details>\n\n`;
   if (typeof output === "string" && output.startsWith("__PLAN__")) {
     const raw = output.slice("__PLAN__".length).replace(/'/g, "&#39;");
     return `\n<div data-plan='${raw}'>\n\n</div>\n\n`;
   }
+  return toolDetailsMarker(toolDetails(name, partType, output, secrets));
+}
+
+function toolDetailsMarker(details: { failed: boolean; output: string }) {
+  const payload = JSON.stringify(details.output)
+    .replace(/&/g, "\\u0026")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/'/g, "&#39;");
+  return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
+}
+
+function toolDetails(name: string, partType: string, output: unknown, secrets: string[]) {
+  if (partType === "tool-error") return { failed: true, output: "Tool invocation failed." };
   const raw =
     typeof output === "string"
       ? output
@@ -174,13 +223,10 @@ export function toolDoneMarker(
     name === "run_command" &&
     /^exit=(-?\d+)/.test(raw) &&
     Number(raw.match(/^exit=(-?\d+)/)?.[1]) !== 0;
-  const safe = truncateOutput(redactToolOutput(raw, secrets), LIMITS.toolStdoutChars);
-  const payload = JSON.stringify(safe || "No output.")
-    .replace(/&/g, "\\u0026")
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/'/g, "&#39;");
-  return `\n${failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
+  return {
+    failed,
+    output: truncateOutput(redactToolOutput(raw, secrets), LIMITS.toolStdoutChars) || "No output.",
+  };
 }
 
 function suggestionsMarker(output: unknown, secrets: string[] = []): string {
@@ -225,6 +271,7 @@ export async function drainAgentStream(
   sink: (chunk: string) => void,
   onPlan?: (tasksJson: string) => void,
   secrets: string[] = [],
+  onTool?: (activity: ToolActivity) => void,
 ): Promise<{
   messages: ModelMessage[];
   text: string;
@@ -232,9 +279,10 @@ export async function drainAgentStream(
   usage: AgentUsage | undefined;
 }> {
   let visibleText = "";
-  let text = "";
+  const text: string[] = [];
+  const calls = new Map<string, { index: number; activity: ToolActivity }>();
   const write = (chunk: string) => {
-    text += chunk;
+    text.push(chunk);
     sink(chunk);
   };
   for await (const p of result.fullStream) {
@@ -243,14 +291,55 @@ export async function drainAgentStream(
       write(p.text);
     } else if (p.type === "tool-call") {
       const name = p.toolName;
+      if (onTool && name !== "ask_user" && name !== "update_plan" && name !== "share_file") {
+        const activity: ToolActivity = {
+          id: crypto.randomUUID(),
+          name,
+          argument: toolArgument(name, p.input, secrets),
+          state: "running",
+        };
+        // Keep each saved result beside its call even when tools finish out of order.
+        calls.set(p.toolCallId, { index: text.length, activity });
+        text.push(activityMarker(name, activity.argument));
+        sink(activityMarker(name, activity.argument, activity.id) + "</details>\n\n");
+        onTool(activity);
+        continue;
+      }
       if (name !== "share_file") {
-        const marker = toolCallMarker(name, p.input, p.toolCallId, secrets);
-        if (name === "ask_user" || name === "update_plan") visibleText += marker;
+        let marker = toolCallMarker(name, p.input, p.toolCallId, secrets);
+        if (name === "ask_user" || name === "update_plan") {
+          if (onTool) marker += "</div>\n\n";
+          visibleText += marker;
+        }
         write(marker);
       }
     } else if (p.type === "tool-result" || p.type === "tool-error") {
       const name = p.toolName;
       const output = p.type === "tool-result" ? p.output : undefined;
+      const call = calls.get(p.toolCallId);
+      if (p.type === "tool-result" && p.preliminary) {
+        if (
+          call &&
+          name === "run_command" &&
+          output &&
+          typeof output === "object" &&
+          "live" in output &&
+          typeof output.live === "string"
+        ) {
+          onTool?.({ ...call.activity, output: output.live });
+        }
+        continue;
+      }
+      if (call) {
+        const details = toolDetails(name, p.type, output, secrets);
+        text[call.index] += toolDetailsMarker(details);
+        onTool?.({
+          ...call.activity,
+          output: details.output,
+          state: details.failed ? "error" : "complete",
+        });
+        calls.delete(p.toolCallId);
+      }
       if (
         p.type === "tool-result" &&
         name === "share_file" &&
@@ -261,7 +350,11 @@ export async function drainAgentStream(
         visibleText += marker;
         write(marker);
       }
-      if (name !== "share_file") {
+      if (
+        !call &&
+        name !== "share_file" &&
+        !(onTool && (name === "ask_user" || name === "update_plan"))
+      ) {
         write(toolDoneMarker(name, p.type, output, secrets));
       }
       if (p.type === "tool-result") {
@@ -288,7 +381,7 @@ export async function drainAgentStream(
   ]);
   return {
     messages: response.messages,
-    text,
+    text: text.join(""),
     visibleText,
     usage,
   };
@@ -432,9 +525,11 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
 
     controller = claimAgentTurn(sessionId, "initial");
     if (!controller) return;
+    const secrets = Object.values(projectEnvVars(session.project.envVars));
     const connected = await connectSandboxTools(
       session.sandboxId,
       session.workspacePath || WORKSPACE_PATH,
+      secrets,
     );
     if (!connected) {
       await snapshotWorkspaceDiff(sessionId);
@@ -479,7 +574,8 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       (planJson) => {
         latestPlan = planJson;
       },
-      Object.values(projectEnvVars(session.project.envVars)),
+      secrets,
+      recordCommandActivity(sessionId, controller),
     );
     if (!visibleText.trim()) {
       throw new Error("The agent finished without an assistant response. Retry the task.");
@@ -490,7 +586,7 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       toolMessages: messages,
       planJson: latestPlan,
       usage,
-      secrets: Object.values(projectEnvVars(session.project.envVars)),
+      secrets,
     });
   } catch (error) {
     await failAgentTurn(sessionId, error, controller?.signal, previousError);

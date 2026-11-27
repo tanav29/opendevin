@@ -5,6 +5,7 @@ import {
   claimAgentTurn,
   pipeAgentUIMessageStream,
   persistFinishedTurn,
+  recordCommandActivity,
   releaseAgentTurn,
   startAgentTurn,
   stopAgentTurn,
@@ -111,9 +112,11 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       },
     });
 
+    const secrets = Object.values(projectEnvVars(owner.project.envVars));
     const connected = await connectSandboxTools(
       owner.sandboxId,
       owner.workspacePath || WORKSPACE_PATH,
+      secrets,
     );
     if (!connected) {
       const error = "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.";
@@ -166,7 +169,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
           toolMessages: messages,
           planJson: latestPlan,
           usage,
-          secrets: Object.values(projectEnvVars(owner.project.envVars)),
+          secrets,
         });
       },
       (planJson) => {
@@ -175,7 +178,8 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       async (error) => {
         await failAgentTurn(owner.id, error, controller.signal, owner.lastError);
       },
-      Object.values(projectEnvVars(owner.project.envVars)),
+      secrets,
+      recordCommandActivity(owner.id, controller),
     );
     return;
   } catch (error) {

@@ -4,7 +4,7 @@ import { getToolOrDynamicToolName, isToolOrDynamicToolUIPart, type UIMessage } f
 import { ArrowUpRightIcon, GlobeIcon } from "lucide-react";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Message, MessageContent } from "@/components/ui/message";
-import { Reasoning, Tool } from "@/components/ai-elements/activity";
+import { Reasoning, Tool, type ToolActivity } from "@/components/ai-elements/activity";
 import {
   Trace,
   TraceCollapsible,
@@ -52,6 +52,12 @@ export default function ChatMessageRow({
 
   const sources = parts?.filter((part) => part.type === "source-url") ?? [];
   const uniqueSources = [...new Map(sources.map((source) => [source.url, source])).values()];
+  const toolActivity = new Map<string, ToolActivity>();
+  for (const part of parts ?? []) {
+    if (part.type === "data-tool-activity" && part.id) {
+      toolActivity.set(part.id, part.data as ToolActivity);
+    }
+  }
   const hasContent =
     text || parts?.some((part) => part.type === "reasoning" || isToolOrDynamicToolUIPart(part));
 
@@ -67,6 +73,7 @@ export default function ChatMessageRow({
                   content={part.text}
                   bubble={false}
                   isStreaming={isStreaming}
+                  toolActivity={toolActivity}
                 />
               );
             if (part.type === "reasoning")

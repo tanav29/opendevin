@@ -221,6 +221,7 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     checkpointError: owner.checkpointError,
     status: owner.status,
     lifecycle,
+    commands: activeTurn ? [...activeTurn.commands.values()] : [],
     repo: owner.project.repo,
     branch: owner.branch,
     createdAt: owner.createdAt,

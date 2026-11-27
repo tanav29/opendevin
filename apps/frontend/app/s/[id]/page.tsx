@@ -28,7 +28,7 @@ import { parseSuggestions } from "@/components/chat/suggestions";
 import ChatQuestionnaire, { parseQuestion } from "@/components/chat/questionnaire";
 import { Conversation } from "@/components/ai-elements/conversation";
 import { PromptAttachments } from "@/components/ai-elements/attachments";
-import { Reasoning } from "@/components/ai-elements/activity";
+import { Reasoning, Tool } from "@/components/ai-elements/activity";
 import { MessageScrollerItem } from "@/components/ui/message-scroller";
 import { ContextDetails } from "@/components/chat/context-details";
 import {
@@ -569,6 +569,10 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
                 )}
               </div>
             )}
+            {activeAgent &&
+              !sending &&
+              messages.at(-1)?.role === "user" &&
+              status?.commands?.map(({ id, ...command }) => <Tool key={id} {...command} />)}
             {(activeAgent || sending) && liveMessages.at(-1)?.role !== "assistant" && (
               <Reasoning running />
             )}

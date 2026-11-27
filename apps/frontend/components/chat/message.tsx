@@ -4,7 +4,7 @@ import { memo, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Download01Icon, File02Icon } from "@hugeicons/core-free-icons";
 import { Button } from "@/components/ui/button";
-import { Plan, Tool } from "@/components/ai-elements/activity";
+import { Plan, Tool, type ToolActivity } from "@/components/ai-elements/activity";
 import { Response } from "@/components/ai-elements/response";
 import { parseQuestion, type Question } from "./questionnaire";
 import {
@@ -127,6 +127,7 @@ type Block =
       body: string;
       failed: boolean;
       running: boolean;
+      toolId?: string;
     }
   | ({ kind: "question" } & Question)
   | { kind: "plan"; tasks: { title: string; status: string }[] }
@@ -214,6 +215,7 @@ function splitBlocks(content: string): Block[] {
         body,
         failed: joined.includes('data-tool-status="failed"'),
         running: !closed,
+        toolId: line.match(/ data-tool-id="([^"]+)"/)?.[1],
       });
       continue;
     }
@@ -300,11 +302,13 @@ function Message({
   textOnly = false,
   bubble = true,
   isStreaming = false,
+  toolActivity,
 }: {
   content: string;
   textOnly?: boolean;
   bubble?: boolean;
   isStreaming?: boolean;
+  toolActivity?: ReadonlyMap<string, ToolActivity>;
 }) {
   const parsedBlocks = stripSharedLinks(splitBlocks(content));
   const blocks = textOnly
@@ -325,21 +329,17 @@ function Message({
           );
         }
         if (b.kind === "tool") {
+          const activity = b.toolId ? toolActivity?.get(b.toolId) : undefined;
+          const state =
+            activity?.state ??
+            (b.failed ? "error" : b.running || b.toolId ? "running" : "complete");
           return (
             <Tool
               key={`b-${k}`}
               name={b.name}
               argument={b.argument}
-              output={b.body}
-              state={
-                b.failed
-                  ? "error"
-                  : b.running
-                    ? isStreaming
-                      ? "running"
-                      : "interrupted"
-                    : "complete"
-              }
+              output={activity?.output ?? b.body}
+              state={state === "running" && !isStreaming ? "interrupted" : state}
             />
           );
         }
