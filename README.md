@@ -11,7 +11,7 @@ The project is intended for local development and experimentation. Agent actions
 - Projects, sessions, branch selection, and persisted chat history
 - Streaming AI agent responses through OpenRouter
 - E2B sandboxes with tools for reading, writing, searching, and running commands
-- A shared WebSocket terminal connected to the session sandbox
+- An interactive terminal running in the session sandbox
 - File tree, diff review, file editing, and per-file revert
 - Configurable setup scripts, development commands, ports, and environment variables
 - Preview URLs for services running inside a sandbox
@@ -23,23 +23,23 @@ This is a pnpm workspace managed with Turborepo:
 
 ```text
 apps/frontend   Next.js 16 + React 19 application     http://localhost:3000
-apps/backend    Express 5 API + Socket.IO server      http://localhost:3001
+apps/backend    Express 5 API                         http://localhost:3001
                 Better Auth + Prisma + PostgreSQL
                 OpenRouter AI SDK + E2B sandboxes
 docs/           Design and implementation notes
 ```
 
-The frontend calls the backend over HTTP and uses Socket.IO for the terminal. The backend owns authentication, persistence, project and session APIs, sandbox lifecycle, agent execution, terminal access, diffs, previews, and GitHub publishing.
+The frontend calls the backend over HTTP. The backend owns authentication, persistence, project and session APIs, sandbox lifecycle, agent execution, terminal access, diffs, previews, and GitHub publishing.
 
 Important backend modules:
 
-- `apps/backend/src/index.ts` — starts the API and Socket.IO server
+- `apps/backend/src/index.ts` — starts the API
 - `apps/backend/src/application.ts` — Express app, CORS, Better Auth, routes, and errors
 - `apps/backend/src/routes/` — project, session, chat, workspace, GitHub, and health routes
 - `apps/backend/src/auth/auth.ts` — Better Auth configuration
 - `apps/backend/src/chat.ts` and `apps/backend/src/agent.ts` — agent turns, streaming, tools, and persistence
 - `apps/backend/src/sandbox.ts` — E2B creation, repository cloning, commands, and port probing
-- `apps/backend/src/pty.ts` — terminal PTY bridge
+- `apps/backend/src/routes/terminal.ts` — authorizes direct terminal access to the session sandbox
 - `apps/backend/prisma/schema.prisma` — PostgreSQL data model
 
 Important frontend directories:
@@ -162,9 +162,9 @@ All application routes are under `/api` and require the Better Auth session unle
 | Sessions | `/api/sessions`, `/api/sessions/:id`, and related session actions |
 | Chat | `POST /api/sessions/:id/chat`, `POST /api/sessions/:id/stop` |
 | Workspace | Diff, files, revert, preview, dev server, commit, and draft pull-request routes under `/api/sessions/:id/*` |
-| Terminal | Socket.IO at `/api/socket.io` |
+| Terminal | `POST /api/sessions/:id/terminal` for sandbox-scoped credentials |
 
-The chat endpoint streams responses. The terminal uses Socket.IO events for input, resize, output, replay, readiness, and errors.
+The chat endpoint streams responses. The terminal connects directly to E2B's native PTY. Reloading the same tab can reattach to its running shell. Each tab opens its own shell, and the stream only includes live output. The credential grants access to the sandbox's processes and files, so treat it like shell access.
 
 ## Data, sandboxes, and security
 

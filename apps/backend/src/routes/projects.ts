@@ -13,7 +13,6 @@ import {
   scheduleBackgroundTask,
 } from "../http.js";
 import { workspaceLocked } from "../lifecycle.js";
-import { dropPty } from "../pty.js";
 import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../sanitize.js";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../sandbox.js";
 
@@ -83,7 +82,6 @@ router.delete("/api/projects/:id", async (req, res) => {
       "Wait for checkpoint operations to finish before deleting this project.",
     );
   for (const s of sessions) {
-    dropPty(s.id);
     stopAgentTurn(s.id);
     cancelSandboxProvisioning(s.id);
     await killSandbox(s.sandboxId);

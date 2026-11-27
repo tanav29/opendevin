@@ -1,8 +1,11 @@
 "use client";
 
+import type { CommandHandle, Sandbox } from "e2b";
 import { useEffect, useRef, useState } from "react";
-import { io, type Socket } from "socket.io-client";
-import { API } from "./lib";
+import { api, isApiError } from "@/lib/api";
+
+type TerminalConnection = ConstructorParameters<typeof Sandbox>[0] & { cwd: string };
+const connecting = "Connecting to terminal…";
 
 export default function TerminalTab({
   sessionId,
@@ -16,99 +19,166 @@ export default function TerminalTab({
   onReconnect: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [connectError, setConnectError] = useState("");
+  const [status, setStatus] = useState(connecting);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!available) return;
-    let disposed = false;
-    let term: { dispose(): void } | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let socket: Socket | null = null;
-    let terminalReady = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const storageKey = "opendevin:terminal:" + sessionId + ":" + sandboxId;
+    let dispose: (() => void) | undefined;
+    setStatus(connecting);
 
     void (async () => {
       const element = containerRef.current;
-      if (!element || disposed) return;
+      if (!element) return;
       try {
         const [{ Terminal }, { FitAddon }] = await Promise.all([
           import("@xterm/xterm"),
           import("@xterm/addon-fit"),
           document.fonts.ready,
         ]);
-        if (disposed || !containerRef.current) return;
+        if (signal.aborted) return;
         const terminal = new Terminal({
           cursorBlink: true,
+          disableStdin: true,
           fontFamily: getComputedStyle(element).getPropertyValue("--font-geist-mono"),
         });
-        term = terminal;
         const fit = new FitAddon();
         terminal.loadAddon(fit);
         terminal.open(element);
-        const resize = () => {
-          if (element.clientWidth && element.clientHeight) fit.fit();
-        };
-        terminal.onData((data) => {
-          if (terminalReady && socket?.connected) socket.emit("pty:input", data);
-        });
-        terminal.onResize(({ cols, rows }) => {
-          if (terminalReady && socket?.connected) socket.emit("pty:resize", { cols, rows });
-        });
-        resizeObserver = new ResizeObserver(resize);
-        resizeObserver.observe(element);
-        resize();
 
-        const connection = io(API, {
-          path: "/api/socket.io",
-          transports: ["websocket"],
-          withCredentials: true,
-          autoConnect: false,
-          auth: (callback) => callback({ sessionId, cols: terminal.cols, rows: terminal.rows }),
+        let started = false;
+        let sandbox: Sandbox;
+        let handle: CommandHandle | undefined;
+        let pendingInput = "";
+        let resizePending = false;
+        let sending = false;
+        const encoder = new TextEncoder();
+
+        async function flush() {
+          if (signal.aborted || !handle || sending || (!pendingInput && !resizePending)) return;
+          const { pid } = handle;
+          const data = encoder.encode(pendingInput);
+          const size = resizePending ? { cols: terminal.cols, rows: terminal.rows } : undefined;
+          pendingInput = "";
+          resizePending = false;
+          sending = true;
+          try {
+            if (size) await sandbox.pty.resize(pid, size, { signal });
+            for (let offset = 0; offset < data.length; offset += 16_384) {
+              await sandbox.pty.sendInput(pid, data.subarray(offset, offset + 16_384), { signal });
+            }
+          } catch {
+            pendingInput = "";
+            if (!signal.aborted && handle) setStatus("Terminal input could not be sent.");
+          } finally {
+            sending = false;
+            void flush();
+          }
+        }
+
+        async function open() {
+          try {
+            const [{ Sandbox, NotFoundError }, { cwd, ...credentials }] = await Promise.all([
+              import("e2b"),
+              api<TerminalConnection>(
+                "/api/sessions/" + encodeURIComponent(sessionId) + "/terminal",
+                {
+                  method: "POST",
+                  body: JSON.stringify({ sandboxId }),
+                  signal,
+                },
+              ),
+            ]);
+            if (signal.aborted) return;
+            // The dashboard uses this constructor to connect only to envd.
+            sandbox = new Sandbox(credentials);
+            const options = {
+              timeoutMs: 0,
+              signal,
+              onData: (bytes: Uint8Array) => {
+                if (!signal.aborted) terminal.write(bytes);
+              },
+            };
+            const pid = Number(sessionStorage.getItem(storageKey));
+            let pty: CommandHandle | undefined;
+            if (pid) {
+              try {
+                pty = await sandbox.pty.connect(pid, options);
+              } catch (error) {
+                if (!(error instanceof NotFoundError)) throw error;
+              }
+            }
+            pty ??= await sandbox.pty.create({
+              ...options,
+              cwd,
+              cols: terminal.cols,
+              rows: terminal.rows,
+            });
+            if (signal.aborted) {
+              await pty.disconnect();
+              return;
+            }
+            handle = pty;
+            sessionStorage.setItem(storageKey, String(pty.pid));
+            terminal.options.disableStdin = false;
+            setStatus("");
+            resizePending = true;
+            void flush();
+
+            function onEnd() {
+              if (signal.aborted || !handle) return;
+              const exited = handle.exitCode !== undefined;
+              handle = undefined;
+              terminal.options.disableStdin = true;
+              if (exited) sessionStorage.removeItem(storageKey);
+              setStatus(exited ? "Terminal shell exited." : "Terminal connection lost.");
+            }
+            void pty.wait().then(onEnd, onEnd);
+          } catch (error) {
+            if (!signal.aborted) {
+              setStatus(isApiError(error) ? error.message : "Terminal could not connect to E2B.");
+            }
+          }
+        }
+
+        const resize = () => {
+          if (!element.clientWidth || !element.clientHeight) return;
+          fit.fit();
+          if (!started) {
+            started = true;
+            void open();
+          }
+        };
+
+        terminal.onData((data) => {
+          if (!handle) return;
+          pendingInput += data;
+          void flush();
         });
-        socket = connection;
-        connection.on("connect_error", () => {
-          if (!disposed)
-            setConnectError("Terminal connection failed. The sandbox may have expired.");
+        terminal.onResize(() => {
+          resizePending = true;
+          void flush();
         });
-        connection.on("disconnect", () => {
-          terminalReady = false;
-          if (!disposed) setConnectError("Terminal connection lost. Reconnecting…");
-        });
-        connection.on("pty:ready", () => {
-          terminalReady = true;
-          connection.emit("pty:resize", { cols: terminal.cols, rows: terminal.rows });
-          setConnectError("");
-        });
-        connection.on("pty:data", (message: { data?: string }) =>
-          terminal.write(message.data || ""),
-        );
-        connection.on("pty:replay", (message: { data?: string }) =>
-          terminal.write(message.data || ""),
-        );
-        connection.on("pty:reset", () => terminal.write("\x1bc"));
-        connection.on("pty:error", (message: { error?: string }) => {
-          terminal.write(`\r\n\x1b[31m${message.error || "Terminal error"}\x1b[0m\r\n`);
-        });
-        connection.connect();
+        const observer = new ResizeObserver(resize);
+        observer.observe(element);
+        dispose = () => {
+          observer.disconnect();
+          void handle?.disconnect().catch(() => {});
+          terminal.dispose();
+        };
+        resize();
       } catch {
-        if (!disposed)
-          setConnectError("Terminal could not start. Reconnect the sandbox and retry.");
+        if (!signal.aborted) setStatus("Terminal could not start.");
       }
     })();
 
     return () => {
-      disposed = true;
-      resizeObserver?.disconnect();
-      try {
-        socket?.disconnect();
-      } catch {
-        // Socket already gone.
-      }
-      try {
-        term?.dispose();
-      } catch {
-        // Terminal already gone.
-      }
+      controller.abort();
+      dispose?.();
     };
-  }, [sessionId, sandboxId, available]);
+  }, [sessionId, sandboxId, available, retry]);
 
   if (!available) {
     return (
@@ -129,12 +199,14 @@ export default function TerminalTab({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {connectError && (
-        <p className="border-b border-white/10 px-3 py-2 text-xs text-red-400">
-          {connectError}{" "}
-          <button onClick={onReconnect} className="underline">
-            Reconnect
-          </button>
+      {status && (
+        <p role="status" className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
+          {status}{" "}
+          {status !== connecting && (
+            <button onClick={() => setRetry((count) => count + 1)} className="underline">
+              Retry terminal
+            </button>
+          )}
         </p>
       )}
       <div ref={containerRef} className="min-h-0 flex-1" />

@@ -3,7 +3,6 @@ import { Sandbox } from "e2b";
 import { prisma } from "../db/prisma.js";
 import { resolveChatModel } from "../config.js";
 import { currentUser, HttpError, ownedSession, routeParam } from "../http.js";
-import { dropPty } from "../pty.js";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../sandbox.js";
 import { activeTurns, stopAgentTurn } from "../chat.js";
 import { getLifecycle } from "../lifecycle.js";
@@ -122,7 +121,6 @@ router.post("/api/sessions/:id/checkpoints/:checkpointId/:action", async (req, r
       },
     });
     adopted = true;
-    dropPty(owner.id);
     await killSandbox(owner.sandboxId);
     return res.json({ restored: true, checkpointId: checkpoint!.id });
   } finally {
@@ -148,7 +146,6 @@ router.get("/api/sessions", async (req, res) => {
 
 router.post("/api/sessions/:id/archive", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  dropPty(owner.id);
   stopAgentTurn(owner.id);
   cancelSandboxProvisioning(owner.id);
   await snapshotWorkspaceDiff(owner.id);
@@ -287,7 +284,6 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
       },
     });
     adopted = true;
-    dropPty(owner.id);
     await killSandbox(owner.sandboxId);
     return res.json({
       sandboxStatus: "ready",
@@ -315,7 +311,6 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
 
 router.delete("/api/sessions/:id", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  dropPty(owner.id);
   stopAgentTurn(owner.id);
   cancelSandboxProvisioning(owner.id);
   await killSandbox(owner.sandboxId);
@@ -325,7 +320,6 @@ router.delete("/api/sessions/:id", async (req, res) => {
 
 router.post("/api/sessions/:id/kill", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  dropPty(owner.id);
   stopAgentTurn(owner.id);
   cancelSandboxProvisioning(owner.id);
   await snapshotWorkspaceDiff(owner.id);
