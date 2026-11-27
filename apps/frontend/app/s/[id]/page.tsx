@@ -163,6 +163,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
     sendMessage: streamMessage,
     stop: stopStreaming,
     setMessages: setLiveMessages,
+    status: chatStatus,
   } = useChat({
     id: sessionId,
     transport: chatTransport,
@@ -548,7 +549,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
                 <ChatMessageRow
                   role={message.role === "user" ? "user" : "assistant"}
                   parts={message.parts}
-                  isStreaming={sending && message === liveMessages.at(-1)}
+                  isStreaming={chatStatus === "streaming" && message === liveMessages.at(-1)}
                 />
               </MessageScrollerItem>
             ))}

@@ -17,6 +17,7 @@
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/openai": "^4.0.125",
     "@openrouter/ai-sdk-provider": "^1.5.4",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",

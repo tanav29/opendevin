@@ -1,9 +1,11 @@
+import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   hasToolCall,
   pruneMessages,
   stepCountIs,
   streamText,
+  type LanguageModel,
   type ModelMessage,
   type ToolSet,
 } from "ai";
@@ -25,8 +27,9 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   skills?: SkillSelection[];
   abortSignal?: AbortSignal;
 }) {
+  const MODEL = process.env.TESTING === "TRUE" ? createOpenAI({ baseURL: "http://localhost:4014/v1", apiKey: "test" }) : createOpenRouter({ apiKey: opts.apiKey, baseURL: opts.baseURL })(opts.modelId);
   return streamText({
-    model: createOpenRouter({ apiKey: opts.apiKey, baseURL: opts.baseURL })(opts.modelId),
+    model: MODEL as LanguageModel,
     system: buildSystemPrompt(
       opts.workspacePath,
       opts.repo,

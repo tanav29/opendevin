@@ -73,6 +73,7 @@ export async function pipeAgentUIMessageStream(
     execute: async ({ writer }) => {
       try {
         const id = crypto.randomUUID();
+        writer.write({ type: "start" });
         writer.write({ type: "text-start", id });
         const turn = await drainAgentStream(
           result,
@@ -86,6 +87,7 @@ export async function pipeAgentUIMessageStream(
         );
         await onFinish(turn);
         writer.write({ type: "text-end", id });
+        writer.write({ type: "finish" });
       } catch (error) {
         await onError?.(error);
         throw error;
