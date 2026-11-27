@@ -1,8 +1,6 @@
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   pipeUIMessageStreamToResponse,
   createUIMessageStream,
-  streamText,
   type ModelMessage,
   type TextStreamPart,
   type ToolSet,
@@ -10,11 +8,9 @@ import {
 import type { Response } from "express";
 import { prisma } from "./db/prisma.js";
 import {
-  AGENT_STOP,
-  buildSystemPrompt,
-  compactToolContext,
   loadToolLog,
   saveToolLog,
+  streamAgent,
   trimToolLog,
   type SkillSelection,
 } from "./agent.js";
@@ -374,21 +370,7 @@ export function startAgentTurn(
   if (activeTurns.get(sessionId)?.controller !== controller) {
     throw new Error("The agent turn is not reserved for this session.");
   }
-  const result = streamText({
-    model: createOpenRouter({ apiKey: opts.apiKey })(opts.modelId),
-    system: buildSystemPrompt(
-      opts.workspacePath,
-      opts.repo,
-      opts.branch,
-      opts.projectInstructions,
-      opts.skills ?? [],
-    ),
-    messages: opts.modelHistory,
-    prepareStep: ({ messages }) => ({ messages: compactToolContext(messages) }),
-    tools: opts.tools,
-    stopWhen: AGENT_STOP,
-    abortSignal: controller.signal,
-  });
+  const result = streamAgent({ ...opts, abortSignal: controller.signal });
   return { result, controller };
 }
 

@@ -1,4 +1,4 @@
-import { CommandExitError, Sandbox } from "e2b";
+import { Sandbox } from "e2b";
 import { prisma } from "./db/prisma.js";
 import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "./config.js";
 import { githubTokenForUser } from "./github.js";
@@ -6,7 +6,9 @@ import { isRepoUrl, projectEnvVars, shellQuote } from "./sanitize.js";
 import { canTransition } from "./lifecycle.js";
 import { automaticCheckpoint } from "./checkpoints.js";
 
-export type SandboxResult = { exitCode: number; stdout: string; stderr: string };
+import { runSandbox } from "./sandbox-command.js";
+
+export { runSandbox, type SandboxResult } from "./sandbox-command.js";
 
 const activeProvisioning = new Set<string>();
 const canceledProvisioning = new Set<string>();
@@ -17,32 +19,6 @@ export function cancelSandboxProvisioning(sessionId: string): void {
 
 function provisioningCanceled(sessionId: string): boolean {
   return canceledProvisioning.has(sessionId);
-}
-
-// E2B's `commands.run` throws CommandExitError on any non-zero exit, but git
-// signals "differences found" via exit 1 — the normal case for a diff. The
-// thrown error still carries stdout/stderr, so unwrap it instead of losing
-// the output. Genuine transport failures still throw.
-export async function runSandbox(
-  sandbox: Sandbox,
-  command: string,
-  cwd: string,
-  timeoutMs = 30_000,
-  envs?: Record<string, string>,
-): Promise<SandboxResult> {
-  try {
-    const result = await sandbox.commands.run(command, { cwd, timeoutMs, envs });
-    return { exitCode: result.exitCode, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
-  } catch (error) {
-    if (error instanceof CommandExitError) {
-      return {
-        exitCode: error.exitCode,
-        stdout: error.stdout ?? "",
-        stderr: error.stderr ?? "",
-      };
-    }
-    throw error;
-  }
 }
 
 export async function killSandbox(sandboxId: string): Promise<void> {

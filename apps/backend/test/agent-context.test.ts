@@ -52,22 +52,28 @@ test("prunes old tool pairs without mutating history or removing user and progre
   assert.doesNotMatch(JSON.stringify(compact), /"toolCallId":"old"/);
 });
 
-test("SDK pruning keeps both sides of a tool pair across its recent-message boundary", () => {
-  const pair = toolPair("boundary", "result");
+test("retains early tool findings when the active task fits the context budget", () => {
   const history: ModelMessage[] = [
-    ...pair,
-    ...Array.from({ length: 5 }, (_, i): ModelMessage => ({
-      role: "user",
-      content: `message ${i}`,
-    })),
+    { role: "user", content: "Build and verify the script." },
+    ...Array.from({ length: 20 }, (_, i) => toolPair(`step-${i}`, `result ${i}`)).flat(),
   ];
   assert.deepEqual(compactToolContext(history), history);
 });
 
-test("trimming across a tool boundary retains its assistant call, including a trailing result", () => {
+test("retains the latest tool batch even when it exceeds the budget", () => {
+  const task: ModelMessage = { role: "user", content: "Task" };
+  const latest = toolPair("latest", "x".repeat(100_000));
+  assert.deepEqual(compactToolContext([task, ...toolPair("old", "small"), ...latest]), [
+    task,
+    ...latest,
+  ]);
+});
+
+test("trimming preserves the latest request and both sides of the tool pair at the boundary", () => {
   const pair = toolPair("pair", "small");
-  assert.deepEqual(trimToolLog([{ role: "user", content: "Task" }, ...pair], 1), pair);
+  const original: ModelMessage = { role: "user", content: "Old task" };
   const latest: ModelMessage = { role: "user", content: "Continue" };
+  assert.deepEqual(trimToolLog([original, latest, ...pair], 1), [latest, ...pair]);
   assert.deepEqual(trimToolLog([...pair, latest], 2), [...pair, latest]);
   assert.deepEqual(trimToolLog([], 1), []);
 });
