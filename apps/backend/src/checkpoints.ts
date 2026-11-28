@@ -5,8 +5,8 @@ import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "./config.js";
 import { CHECKPOINT_SCRIPT } from "./checkpoint-script.js";
 import { ensureRipgrep, killSandbox, provisionSandbox, runSandbox } from "./sandbox.js";
 import { projectEnvVars, shellQuote } from "./sanitize.js";
-import { HttpError } from "./http.js";
-import type { ownedSession } from "./http.js";
+import { HttpError } from "./lib.js";
+import type { ownedSession } from "./lib.js";
 import { CHECKPOINT_LEASE_MS, workspaceLocked, workspaceOperations } from "./lifecycle.js";
 
 type Owner = Awaited<ReturnType<typeof ownedSession>>;

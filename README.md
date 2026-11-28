@@ -69,6 +69,7 @@ Set these values in `apps/backend/.env`:
 
 ```dotenv
 DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require"
+REDIS_URL="redis://127.0.0.1:6379"
 BETTER_AUTH_SECRET="replace-with-a-long-random-secret"
 BETTER_AUTH_URL="http://localhost:3001"
 PORT="3001"
@@ -85,6 +86,8 @@ E2B_API_KEY="your-e2b-api-key"
 `MODEL` may be a full OpenRouter model ID such as `anthropic/claude-sonnet-4`; a model without a provider prefix is automatically treated as an OpenAI model. The backend currently reads `OPENROUTER_API_KEY` and does not use a separate `OPENAI_API_KEY`.
 
 The frontend API URL can be configured with `NEXT_PUBLIC_API_URL`; see `apps/frontend/.env.example`. Set `FRONTEND_URL` to the frontend origin for authentication and CORS. Optionally set `EXA_API_KEY` to enable agent web search.
+
+Set `REDIS_URL` to the same Redis instance on each backend to recover in-progress replies after a reload. Completed replies are saved to PostgreSQL. A connected chat can still stream if Redis is unconfigured or unavailable.
 
 Do not commit either environment file.
 

@@ -136,11 +136,6 @@ export async function snapshotWorkspaceDiff(sessionId: string): Promise<void> {
   }
 }
 
-export async function snapshotDiffAndIdle(sessionId: string): Promise<void> {
-  await snapshotWorkspaceDiff(sessionId);
-  await prisma.projectSession.update({ where: { id: sessionId }, data: { status: "idle" } });
-}
-
 // Skills installed via skills.sh (`.agents/skills/`, `skills-lock.json`) are
 // agent tooling, not project code. Keep them out of version control so
 // commits and the Changes tab only ever carry real code changes. Idempotent.

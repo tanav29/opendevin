@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { currentUser } from "../http.js";
+import { currentUser } from "../lib.js";
 import { searchSkills, TOP_SKILLS } from "../skills.js";
 
 // Proxy for the skills.sh catalog behind auth: the frontend modal searches

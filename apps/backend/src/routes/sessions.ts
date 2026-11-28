@@ -2,10 +2,11 @@ import { Router } from "express";
 import { Sandbox } from "e2b";
 import { prisma } from "../db/prisma.js";
 import { resolveChatModel } from "../config.js";
-import { currentUser, HttpError, ownedSession, routeParam } from "../http.js";
+import { currentUser, HttpError, ownedSession, routeParam } from "../lib.js";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../sandbox.js";
 import { activeTurns, stopAgentTurn } from "../chat.js";
 import { getLifecycle } from "../lifecycle.js";
+import { readLiveReply } from "../live-reply.js";
 import { FRESH_CLONE_WARNING, snapshotWorkspaceDiff, withContinuityWarning } from "../workspace.js";
 import {
   checkpointMetadata,
@@ -19,7 +20,7 @@ import {
 const router = Router();
 
 async function idleWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>) {
-  if (activeTurns.has(owner.id))
+  if (activeTurns.has(owner.id) || (owner.status === "running" && await readLiveReply(owner.id)))
     throw new HttpError(409, "Stop the active agent turn before changing checkpoints.");
   // Match the lifecycle's interrupted state after a process restart.
   const interrupted =
@@ -176,14 +177,24 @@ router.get("/api/sessions/:id", async (req, res) => {
 });
 
 router.get("/api/sessions/:id/status", async (req, res) => {
-  const owner = await ownedSession(req, routeParam(req, "id"));
-  const sandboxAvailable = await checkSandboxAvailable(owner.sandboxId);
-  const hasAssistant = await prisma.message
-    .count({
+  let owner = await ownedSession(req, routeParam(req, "id"));
+  res.set("Cache-Control", "private, no-store");
+  const [sandboxAvailable, assistantCount, liveReply] = await Promise.all([
+    checkSandboxAvailable(owner.sandboxId),
+    prisma.message.count({
       where: { sessionId: owner.id, role: "assistant" },
-    })
-    .then((count: number) => count > 0);
+    }),
+    owner.status === "running" ? readLiveReply(owner.id) : null,
+  ]);
   const activeTurn = activeTurns.get(owner.id);
+  if (owner.status === "running" && !activeTurn && !liveReply) {
+    // The reply can finish and leave Redis between the status and draft reads.
+    const current = await prisma.projectSession.findUnique({
+      where: { id: owner.id },
+      select: { status: true, lastError: true, plan: true, usage: true },
+    });
+    if (current) owner = { ...owner, ...current };
+  }
   const staleQueued =
     !activeTurn &&
     owner.status === "queued" &&
@@ -193,9 +204,9 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     sandboxStatus: owner.sandboxStatus,
     sandboxAvailable,
     status: staleQueued ? "running" : owner.status,
-    activeTurn: Boolean(activeTurn),
-    turnKind: activeTurn?.kind ?? null,
-    hasAssistant,
+    activeTurn: Boolean(activeTurn || liveReply),
+    turnKind: activeTurn?.kind ?? liveReply?.kind ?? null,
+    hasAssistant: assistantCount > 0,
   });
   let plan: { title: string; status: string }[] = [];
   try {
@@ -219,6 +230,7 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     checkpointError: owner.checkpointError,
     status: owner.status,
     lifecycle,
+    liveReply,
     commands: activeTurn ? [...activeTurn.commands.values()] : [],
     repo: owner.project.repo,
     branch: owner.branch,
@@ -236,7 +248,7 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   if (owner.archivedAt) {
     return res.status(409).json({ error: "Archived sessions cannot be reconnected." });
   }
-  if (activeTurns.has(owner.id)) {
+  if (activeTurns.has(owner.id) || (owner.status === "running" && await readLiveReply(owner.id))) {
     return res.status(409).json({
       code: "agent_busy",
       error: "Stop the active agent turn before reconnecting the sandbox.",

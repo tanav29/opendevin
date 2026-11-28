@@ -11,7 +11,7 @@ import {
   ownedProject,
   routeParam,
   scheduleBackgroundTask,
-} from "../http.js";
+} from "../lib.js";
 import { workspaceLocked } from "../lifecycle.js";
 import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../sanitize.js";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../sandbox.js";

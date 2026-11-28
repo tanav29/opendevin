@@ -1,5 +1,6 @@
+import { pipeline } from "node:stream/promises";
 import {
-  pipeUIMessageStreamToResponse,
+  createUIMessageStreamResponse,
   createUIMessageStream,
   type ModelMessage,
   type TextStreamPart,
@@ -9,7 +10,7 @@ import type { Response } from "express";
 import { prisma } from "./db/prisma.js";
 import {
   loadToolLog,
-  saveToolLog,
+  sanitizeToolHistory,
   streamAgent,
   trimToolLog,
   type SkillSelection,
@@ -27,7 +28,6 @@ import {
 } from "./tools.js";
 import {
   hasUnrestoredWorkspace,
-  snapshotDiffAndIdle,
   snapshotWorkspaceDiff,
   withContinuityWarning,
 } from "./workspace.js";
@@ -35,14 +35,8 @@ import { redactToolOutput, truncateOutput } from "./tool-output.js";
 import { projectEnvVars } from "./sanitize.js";
 import type { TurnKind } from "./lifecycle.js";
 import { workspaceOperations } from "./lifecycle.js";
+import { openLiveReply, type LiveReplyWriter, type ToolActivity } from "./live-reply.js";
 
-type ToolActivity = {
-  id: string;
-  name: string;
-  argument: string;
-  output?: string;
-  state: "running" | "complete" | "error";
-};
 type ActiveTurn = {
   controller: AbortController;
   kind: TurnKind;
@@ -50,11 +44,13 @@ type ActiveTurn = {
 };
 export const activeTurns = new Map<string, ActiveTurn>();
 
-export function recordCommandActivity(
+function recordCommandActivity(
   sessionId: string,
   controller: AbortController,
+  liveReply: LiveReplyWriter,
 ) {
   return (activity: ToolActivity) => {
+    liveReply.recordTool(activity);
     if (activity.name !== "run_command") return;
     const turn = activeTurns.get(sessionId);
     if (turn?.controller !== controller) return;
@@ -82,42 +78,34 @@ export type AgentUsage = {
 };
 
 export async function pipeAgentUIMessageStream(
-  result: Parameters<typeof drainAgentStream>[0],
   res: Response,
-  onFinish: (
-    turn: Awaited<ReturnType<typeof drainAgentStream>>,
+  messageId: string,
+  run: (
+    onText: (delta: string) => void,
+    onTool: (activity: ToolActivity) => void,
   ) => Promise<void>,
-  onPlan?: (tasksJson: string) => void,
-  onError?: (error: unknown) => Promise<void>,
-  secrets: string[] = [],
-  onTool?: (activity: ToolActivity) => void,
+  onError: (error: unknown) => Promise<void>,
 ): Promise<void> {
   const turnSettled = Promise.withResolvers<void>();
   const stream = createUIMessageStream({
     execute: async ({ writer }) => {
       try {
         const id = crypto.randomUUID();
-        writer.write({ type: "start" });
+        writer.write({ type: "start", messageId });
         writer.write({ type: "text-start", id });
-        const turn = await drainAgentStream(
-          result,
+        await run(
           (delta) => writer.write({ type: "text-delta", id, delta }),
-          onPlan,
-          secrets,
-          (activity) => {
-            onTool?.(activity);
+          (activity) =>
             writer.write({
               type: "data-tool-activity",
               id: activity.id,
               data: activity,
-            });
-          },
+            }),
         );
-        await onFinish(turn);
         writer.write({ type: "text-end", id });
         writer.write({ type: "finish" });
       } catch (error) {
-        await onError?.(error);
+        await onError(error);
         throw error;
       } finally {
         turnSettled.resolve();
@@ -126,8 +114,12 @@ export async function pipeAgentUIMessageStream(
     onError: (error) =>
       error instanceof Error ? error.message : "The agent run failed.",
   });
+  const response = createUIMessageStreamResponse({ stream });
+  res.writeHead(response.status, Object.fromEntries(response.headers));
   try {
-    await pipeUIMessageStreamToResponse({ response: res, stream });
+    await pipeline(response.body!, res);
+  } catch (error) {
+    if (!res.destroyed) throw error;
   } finally {
     // A client disconnect can close the response while the agent is still running.
     await turnSettled.promise;
@@ -265,12 +257,16 @@ export function toolDoneMarker(
 }
 
 function toolDetailsMarker(details: { failed: boolean; output: string }) {
-  const payload = JSON.stringify(details.output)
+  const payload = markerJson(details.output);
+  return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
+}
+
+function markerJson(value: string | string[]): string {
+  return JSON.stringify(value)
     .replace(/&/g, "\\u0026")
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")
     .replace(/'/g, "&#39;");
-  return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
 }
 
 function toolDetails(
@@ -318,13 +314,9 @@ function suggestionsMarker(output: unknown, secrets: string[] = []): string {
         ),
       ),
     ];
-    const payload = JSON.stringify(
+    const payload = markerJson(
       suggestions.map((suggestion) => redactToolOutput(suggestion, secrets)),
-    )
-      .replace(/&/g, "\\u0026")
-      .replace(/</g, "\\u003c")
-      .replace(/>/g, "\\u003e")
-      .replace(/'/g, "&#39;");
+    );
     return `\n\n<div data-suggestions='${payload}'>\n\n</div>\n\n`;
   } catch {
     return "";
@@ -336,11 +328,9 @@ export async function drainAgentStream(
   result: {
     fullStream: AsyncIterable<TextStreamPart<ToolSet>>;
     response: Promise<{ messages: ModelMessage[] }>;
-    text: Promise<string>;
     totalUsage?: Promise<AgentUsage | undefined>;
   },
   sink: (chunk: string) => void,
-  onPlan?: (tasksJson: string) => void,
   secrets: string[] = [],
   onTool?: (activity: ToolActivity) => void,
 ): Promise<{
@@ -348,8 +338,10 @@ export async function drainAgentStream(
   text: string;
   visibleText: string;
   usage: AgentUsage | undefined;
+  planJson: string | null;
 }> {
   let visibleText = "";
+  let planJson: string | null = null;
   const text: string[] = [];
   const calls = new Map<string, { index: number; activity: ToolActivity }>();
   const write = (chunk: string) => {
@@ -446,11 +438,7 @@ export async function drainAgentStream(
         typeof output === "string" &&
         output.startsWith("__PLAN__")
       ) {
-        try {
-          onPlan?.(output.slice("__PLAN__".length));
-        } catch {
-          // Ignore malformed plan payloads.
-        }
+        planJson = output.slice("__PLAN__".length);
       }
     } else if (p.type === "error") {
       throw p.error;
@@ -467,78 +455,86 @@ export async function drainAgentStream(
     text: text.join(""),
     visibleText,
     usage,
+    planJson,
   };
 }
 
-async function persistTurnExtras(
-  sessionId: string,
+function turnExtras(
   planJson: string | null,
   usage: AgentUsage | undefined,
-): Promise<void> {
-  try {
-    const data: Record<string, string> = {};
-    if (planJson) {
-      try {
-        const parsed = JSON.parse(planJson) as unknown;
-        if (Array.isArray(parsed))
-          data.plan = JSON.stringify(parsed).slice(0, 5000);
-      } catch {
-        // Ignore malformed plan JSON.
-      }
+) {
+  const data: { plan?: string; usage?: string } = {};
+  if (planJson) {
+    try {
+      const parsed = JSON.parse(planJson) as unknown;
+      if (Array.isArray(parsed))
+        data.plan = JSON.stringify(parsed).slice(0, 5000);
+    } catch {
+      // Ignore malformed plan JSON.
     }
-    if (
-      usage &&
-      (usage.inputTokens || usage.outputTokens || usage.totalTokens)
-    ) {
-      data.usage = JSON.stringify({
-        inputTokens: usage.inputTokens ?? 0,
-        outputTokens: usage.outputTokens ?? 0,
-        totalTokens:
-          usage.totalTokens ??
-          (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
-        at: new Date().toISOString(),
-      }).slice(0, 500);
-    }
-    if (Object.keys(data).length > 0) {
-      await prisma.projectSession.update({ where: { id: sessionId }, data });
-    }
-  } catch (error) {
-    console.error("Could not persist plan/usage", error);
   }
+  if (usage && (usage.inputTokens || usage.outputTokens || usage.totalTokens)) {
+    data.usage = JSON.stringify({
+      inputTokens: usage.inputTokens ?? 0,
+      outputTokens: usage.outputTokens ?? 0,
+      totalTokens:
+        usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+      at: new Date().toISOString(),
+    }).slice(0, 500);
+  }
+  return data;
 }
 
-export type TurnPersistence = {
-  replyText: string;
-  modelHistory: ModelMessage[];
-  toolMessages: ModelMessage[];
-  planJson: string | null;
-  usage: AgentUsage | undefined;
-  secrets?: string[];
-};
-
-export async function persistFinishedTurn(
-  sessionId: string,
-  turn: TurnPersistence,
+export async function finishAgentTurn(
+  result: Parameters<typeof drainAgentStream>[0],
+  {
+    sessionId,
+    controller,
+    reply,
+    modelHistory,
+    secrets,
+  }: {
+    sessionId: string;
+    controller: AbortController;
+    reply: LiveReplyWriter;
+    modelHistory: ModelMessage[];
+    secrets: string[];
+  },
+  onText?: (delta: string) => void,
+  onTool?: (activity: ToolActivity) => void,
 ): Promise<void> {
-  const content = turn.replyText.trim()
-    ? turn.replyText.slice(0, LIMITS.replyChars)
-    : "";
-  if (!content)
-    throw new Error("The agent finished without an assistant response.");
-  await prisma.message.create({
-    data: { sessionId, role: "assistant", content },
-  });
-  try {
-    await saveToolLog(
-      sessionId,
-      trimToolLog([...turn.modelHistory, ...turn.toolMessages]),
-      turn.secrets,
-    );
-  } catch (error) {
-    console.error("Could not persist agent tool history", error);
-  }
-  await persistTurnExtras(sessionId, turn.planJson, turn.usage);
-  await snapshotDiffAndIdle(sessionId);
+  const recordActivity = recordCommandActivity(sessionId, controller, reply);
+  const turn = await drainAgentStream(
+    result,
+    (delta) => {
+      reply.append(delta);
+      onText?.(delta);
+    },
+    secrets,
+    (activity) => {
+      recordActivity(activity);
+      onTool?.(activity);
+    },
+  );
+
+  if (!turn.visibleText.trim())
+    throw new Error("The agent finished without an assistant response. Retry the task.");
+  const content = turn.text.slice(0, LIMITS.replyChars);
+  const toolLog = JSON.stringify(
+    sanitizeToolHistory(
+      trimToolLog([...modelHistory, ...turn.messages]),
+      secrets,
+    ),
+  );
+  await snapshotWorkspaceDiff(sessionId);
+  controller.signal.throwIfAborted();
+  await prisma.$transaction([
+    prisma.message.create({ data: { id: reply.id, sessionId, role: "assistant", content } }),
+    prisma.projectSession.update({
+      where: { id: sessionId },
+      data: { status: "idle", toolLog, ...turnExtras(turn.planJson, turn.usage) },
+    }),
+  ]);
 }
 
 export function startAgentTurn(
@@ -554,14 +550,13 @@ export function startAgentTurn(
     projectInstructions?: string;
     skills?: SkillSelection[];
   },
-  reservation: { controller: AbortController; kind: TurnKind },
+  controller: AbortController,
 ) {
-  const { controller } = reservation;
   if (activeTurns.get(sessionId)?.controller !== controller) {
     throw new Error("The agent turn is not reserved for this session.");
   }
 
-  return { result, controller };
+  return streamAgent({ ...opts, abortSignal: controller.signal });
 }
 
 export function stopAgentTurn(sessionId: string): boolean {
@@ -585,6 +580,7 @@ export function releaseAgentTurn(
 // Run the opening prompt after provisioning, before a chat stream connects.
 export async function runInitialTurn(sessionId: string): Promise<void> {
   let controller: AbortController | null = null;
+  let liveReply: LiveReplyWriter | null = null;
   let previousError: string | null = null;
   try {
     const session = await prisma.projectSession.findUnique({
@@ -637,10 +633,13 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
 
     controller = claimAgentTurn(sessionId, "initial");
     if (!controller) return;
+    liveReply = await openLiveReply(sessionId, "initial", controller);
+    if (!liveReply) return;
+    const workspacePath = session.workspacePath || WORKSPACE_PATH;
     const secrets = Object.values(projectEnvVars(session.project.envVars));
     const connected = await connectSandboxTools(
       session.sandboxId,
-      session.workspacePath || WORKSPACE_PATH,
+      workspacePath,
       secrets,
     );
     if (!connected) {
@@ -668,46 +667,31 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       },
     });
 
-    const { result } = startAgentTurn(
+    const result = startAgentTurn(
       sessionId,
       {
         modelId,
         apiKey: configured.apiKey,
-        workspacePath: session.workspacePath || WORKSPACE_PATH,
+        workspacePath,
         repo: session.project.repo,
         branch: session.branch,
         modelHistory,
         tools,
         projectInstructions,
       },
-      { controller, kind: "initial" },
+      controller,
     );
-    let latestPlan: string | null = null;
-    const { messages, text, visibleText, usage } = await drainAgentStream(
-      result,
-      () => undefined,
-      (planJson) => {
-        latestPlan = planJson;
-      },
-      secrets,
-      recordCommandActivity(sessionId, controller),
-    );
-    if (!visibleText.trim()) {
-      throw new Error(
-        "The agent finished without an assistant response. Retry the task.",
-      );
-    }
-    await persistFinishedTurn(sessionId, {
-      replyText: text,
+    await finishAgentTurn(result, {
+      sessionId,
+      controller,
+      reply: liveReply,
       modelHistory,
-      toolMessages: messages,
-      planJson: latestPlan,
-      usage,
       secrets,
     });
   } catch (error) {
     await failAgentTurn(sessionId, error, controller?.signal, previousError);
   } finally {
+    await liveReply?.close();
     if (controller) releaseAgentTurn(sessionId, controller);
   }
 }

@@ -1,5 +1,3 @@
-// dont know what is file is for fucking reason
-
 import { fromNodeHeaders } from "better-auth/node";
 import { waitUntil } from "@vercel/functions";
 import type { NextFunction, Request, Response } from "express";
@@ -34,6 +32,12 @@ export async function currentUser(req: Request) {
 }
 
 export async function ownedSession(req: Request, id: string) {
+  const session = await currentUser(req);
+  const owner = await prisma.projectSession.findFirst({
+    where: { id, project: { userId: session.user.id } },
+    include: { project: true },
+  });
+  if (!owner) throw new HttpError(404, "Session not found");
   if (
     req.method !== "GET" &&
     (workspaceLocked(owner) || workspaceOperations.has(owner.id))

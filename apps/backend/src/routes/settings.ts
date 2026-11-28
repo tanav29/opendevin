@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../db/prisma.js";
-import { currentUser } from "../http.js";
+import { currentUser } from "../lib.js";
 import { resolveChatModel } from "../config.js";
 import { githubRequest, githubTokenForUser } from "../github.js";
 

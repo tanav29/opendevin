@@ -176,15 +176,26 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [prefs, setPrefs] = usePanelPrefs();
 
-  const refresh = useCallback(async (id: string, includeMessages: boolean, showLoading = false) => {
+  const refresh = useCallback(async (
+    id: string,
+    includeMessages: boolean,
+    showLoading = false,
+    signal?: AbortSignal,
+  ) => {
     if (showLoading) setLoading(true);
     try {
+      const statusRequest = api<SessionStatus>(`/api/sessions/${id}/status`, { signal });
       const [detailResult, statusResult, messagesResult] = await Promise.allSettled([
-        api<SessionDetail>(`/api/sessions/${id}`),
-        api<SessionStatus>(`/api/sessions/${id}/status`),
-        includeMessages ? api<ChatMessage[]>(`/api/sessions/${id}/messages`) : Promise.resolve([]),
+        api<SessionDetail>(`/api/sessions/${id}`, { signal }),
+        statusRequest,
+        includeMessages
+          ? statusRequest.catch(() => null).then(() =>
+              api<ChatMessage[]>(`/api/sessions/${id}/messages`, { signal }),
+            )
+          : Promise.resolve([]),
       ]);
 
+      if (signal?.aborted || currentSession.current !== id) return null;
       if (detailResult.status === "fulfilled") setDetail(detailResult.value);
       if (statusResult.status === "fulfilled") setStatus(statusResult.value);
       if (messagesResult.status === "fulfilled" && includeMessages) {
@@ -201,7 +212,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       }
       return detailResult.status === "fulfilled" ? detailResult.value : null;
     } finally {
-      if (showLoading) setLoading(false);
+      if (showLoading && currentSession.current === id) setLoading(false);
     }
   }, []);
 
@@ -227,8 +238,21 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
 
   useEffect(() => {
     if (!sessionId || !busy) return;
-    const timer = setInterval(() => void refresh(sessionId, !sending), 3000);
-    return () => clearInterval(timer);
+    const controller = new AbortController();
+    let refreshing = false;
+    const timer = setInterval(async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        await refresh(sessionId, !sending, false, controller.signal);
+      } finally {
+        refreshing = false;
+      }
+    }, 3000);
+    return () => {
+      clearInterval(timer);
+      controller.abort();
+    };
   }, [sessionId, busy, sending, refresh]);
 
   async function reconnect(confirmReplace = false) {
@@ -418,6 +442,25 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const chatDisabled = !ready || sending || agentBusy || checkpointBusy || reconnecting;
   const sessionNotFound = isNotFoundError(loadError);
   const latestMessage = messages.at(-1);
+  const cachedReply = status?.liveReply;
+  const savedMessageIds = new Set(messages.map((message) => message.id));
+  const visibleLiveMessages = liveMessages.filter(
+    (message) => !savedMessageIds.has(message.id),
+  );
+  if (!sending && cachedReply?.content && !savedMessageIds.has(cachedReply.id)) {
+    visibleLiveMessages.push({
+      id: cachedReply.id,
+      role: "assistant",
+      parts: [
+        { type: "text", text: cachedReply.content },
+        ...cachedReply.tools.map((tool) => ({
+          type: "data-tool-activity" as const,
+          id: tool.id,
+          data: tool,
+        })),
+      ],
+    });
+  }
   const question =
     latestMessage?.role === "assistant" ? parseQuestion(latestMessage.content) : null;
   const suggestions =
@@ -539,7 +582,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               </MessageScrollerItem>
             ))}
             {/* Historical and streaming messages have different source shapes. */}
-            {liveMessages.map((message) => (
+            {visibleLiveMessages.map((message) => (
               <MessageScrollerItem
                 key={message.id}
                 messageId={message.id}
@@ -548,7 +591,10 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
                 <ChatMessageRow
                   role={message.role === "user" ? "user" : "assistant"}
                   parts={message.parts}
-                  isStreaming={chatStatus === "streaming" && message === liveMessages.at(-1)}
+                  isStreaming={
+                    message.id === cachedReply?.id ||
+                    (chatStatus === "streaming" && message === liveMessages.at(-1))
+                  }
                 />
               </MessageScrollerItem>
             ))}
@@ -571,12 +617,13 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
             )}
             {activeAgent &&
               !sending &&
+              !cachedReply?.content &&
               messages.at(-1)?.role === "user" &&
               status?.commands?.map(({ id, ...command }) => <Tool key={id} {...command} />)}
-            {(activeAgent || sending) && liveMessages.at(-1)?.role !== "assistant" && (
+            {(activeAgent || sending) && visibleLiveMessages.at(-1)?.role !== "assistant" && (
               <Reasoning running />
             )}
-            {messages.length === 0 && liveMessages.length === 0 && !activeAgent && !sending && (
+            {messages.length === 0 && visibleLiveMessages.length === 0 && !activeAgent && !sending && (
               <p className="my-auto py-12 text-center text-sm text-muted-foreground">
                 {ready
                   ? "Send a message to start working with the agent."

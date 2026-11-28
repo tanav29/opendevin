@@ -17,7 +17,7 @@ import {
   sandboxNotReadyReason,
   routeParam,
   scheduleBackgroundTask,
-} from "../http.js";
+} from "../lib.js";
 import {
   parseGitHubRepo,
   projectEnvVars,
