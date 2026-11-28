@@ -2,6 +2,7 @@
   "compilerOptions": {
     "target": "ESNext",
     "module": "NodeNext",
+    "rewriteRelativeImportExtensions": true,
     "strict": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,

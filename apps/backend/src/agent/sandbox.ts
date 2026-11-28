@@ -1,12 +1,12 @@
 import { Sandbox } from "e2b";
-import { prisma } from "./db/prisma.js";
-import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "./config.js";
-import { githubTokenForUser } from "./github.js";
-import { isRepoUrl, projectEnvVars, shellQuote } from "./sanitize.js";
-import { canTransition } from "./lifecycle.js";
-import { readWorkspaceHead } from "./workspace.js";
-import { runSandbox } from "./sandbox-command.js";
-export { runSandbox, type SandboxResult } from "./sandbox-command.js";
+import { prisma } from "../db/prisma.ts";
+import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "../config.ts";
+import { githubTokenForUser } from "../lib/github.ts";
+import { isRepoUrl, projectEnvVars, shellQuote } from "../lib/sanitize.ts";
+import { canTransition } from "../lib/lifecycle.ts";
+import { readWorkspaceHead } from "../lib/workspace.ts";
+import { runSandbox } from "../lib/lib.ts";
+export { runSandbox, type SandboxResult } from "../lib/lib.ts";
 
 const activeProvisioning = new Set<string>();
 const canceledProvisioning = new Set<string>();

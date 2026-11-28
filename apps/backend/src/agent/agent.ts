@@ -8,9 +8,9 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { redactToolOutput, truncateOutput } from "./tool-output.js";
-import { isChatEmulated, LIMITS, TOOL_LOG_MAX_MESSAGES } from "./config.js";
-import { prisma } from "./db/prisma.js";
+import { redactToolOutput, truncateOutput } from "./tool-output.ts";
+import { isChatEmulated, LIMITS, TOOL_LOG_MAX_MESSAGES } from "../config.ts";
+import { prisma } from "../db/prisma.ts";
 
 export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 

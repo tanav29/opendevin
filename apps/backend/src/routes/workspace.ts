@@ -2,33 +2,27 @@ import { Sandbox } from "e2b";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText } from "ai";
 import { Router } from "express";
-import { prisma } from "../db/prisma.js";
-import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
+import { prisma } from "../db/prisma.ts";
+import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.ts";
 import {
   githubIdentityForToken,
   githubRepoPath,
   githubRequest,
   githubTokenForUser,
   listBranchPullRequests,
-} from "../github.js";
+} from "../lib/github.ts";
 import {
   currentUser,
   ownedSession,
   sandboxNotReadyReason,
   routeParam,
   scheduleBackgroundTask,
-} from "../lib.js";
-import {
-  parseGitHubRepo,
-  projectEnvVars,
-  sanitizeBranch,
-  sanitizeRel,
-  shellQuote,
-} from "../sanitize.js";
-import { probePort, runSandbox, waitForPort } from "../sandbox.js";
-import { activeTurns } from "../chat.js";
-import { GitHistoryError, readBranchCommits } from "../git-history.js";
-import { redactToolOutput } from "../tool-output.js";
+} from "../lib/lib.ts";
+import { parseGitHubRepo, projectEnvVars, sanitizeBranch, sanitizeRel, shellQuote } from "../lib/sanitize.ts";
+import { probePort, runSandbox, waitForPort } from "../agent/sandbox.ts";
+import { activeTurns } from "../agent/chat.ts";
+import { GitHistoryError, readBranchCommits } from "../lib/git-history.ts";
+import { redactToolOutput } from "../agent/tool-output.ts";
 import {
   GIT_WORKSPACE_STATUS,
   hasUnrestoredWorkspace,
@@ -36,7 +30,7 @@ import {
   parseWorkspaceStatus,
   readWorkspaceDiff,
   snapshotWorkspaceDiff,
-} from "../workspace.js";
+} from "../lib/workspace.ts";
 
 const router = Router();
 // oxlint-disable-next-line no-control-regex -- Git titles and commit subjects must be single-line text.

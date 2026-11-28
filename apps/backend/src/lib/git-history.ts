@@ -1,5 +1,5 @@
-import { shellQuote } from "./sanitize.js";
-import type { SandboxResult } from "./sandbox.js";
+import { shellQuote } from "./sanitize.ts";
+import type { SandboxResult } from "../agent/sandbox.ts";
 
 export class GitHistoryError extends Error {}
 

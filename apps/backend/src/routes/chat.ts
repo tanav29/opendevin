@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { prisma } from "../db/prisma.js";
+import { prisma } from "../db/prisma.ts";
 import {
   failAgentTurn,
   claimAgentTurn,
@@ -8,15 +8,15 @@ import {
   releaseAgentTurn,
   startAgentTurn,
   stopAgentTurn,
-} from "../chat.js";
-import { ensureSkillsIgnored, hasUnrestoredWorkspace, readWorkspaceHead } from "../workspace.js";
-import { isChatEmulated, LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
-import { ownedSession, routeParam, scheduleBackgroundTask } from "../lib.js";
-import { loadToolLog, parseSkillsBlock } from "../agent.js";
-import { connectSandboxTools } from "../tools.js";
-import { projectEnvVars } from "../sanitize.js";
-import { answerQuestionnaire } from "../questionnaire.js";
-import { openLiveReply, requestLiveStop, type LiveReplyWriter } from "../live-reply.js";
+} from "../agent/chat.ts";
+import { ensureSkillsIgnored, hasUnrestoredWorkspace, readWorkspaceHead } from "../lib/workspace.ts";
+import { isChatEmulated, LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.ts";
+import { ownedSession, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
+import { loadToolLog, parseSkillsBlock } from "../agent/agent.ts";
+import { connectSandboxTools } from "../agent/tools.ts";
+import { projectEnvVars } from "../lib/sanitize.ts";
+import { answerQuestionnaire } from "../agent/questionnaire.ts";
+import { openLiveReply, requestLiveStop, type LiveReplyWriter } from "../lib/live-reply.ts";
 import z from "zod";
 
 const router = Router();
@@ -142,11 +142,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
 
     const workspacePath = session.workspacePath || WORKSPACE_PATH;
     const secrets = Object.values(projectEnvVars(session.project.envVars));
-    const connected = await connectSandboxTools(
-      session.sandboxId,
-      workspacePath,
-      secrets,
-    );
+    const connected = await connectSandboxTools(session.sandboxId, workspacePath, secrets);
     if (!connected) {
       const error = "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.";
       await prisma.projectSession.update({
@@ -158,10 +154,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     const { tools, projectInstructions, sandbox } = connected;
     controller.signal.throwIfAborted();
     if (!session.diffBaseCommit && !hasUnrestoredWorkspace(session.lastError)) {
-      const diffBaseCommit = await readWorkspaceHead(
-        sandbox,
-        workspacePath,
-      ).catch(() => null);
+      const diffBaseCommit = await readWorkspaceHead(sandbox, workspacePath).catch(() => null);
       if (diffBaseCommit) {
         await prisma.projectSession.updateMany({
           where: {
@@ -177,9 +170,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     if (selectedSkills.length > 0) {
       // Keep skills.sh files out of version control from the moment the
       // agent starts installing them.
-      await ensureSkillsIgnored(sandbox, workspacePath).catch(
-        () => undefined,
-      );
+      await ensureSkillsIgnored(sandbox, workspacePath).catch(() => undefined);
     }
 
     // Model history comes from toolLog (user/assistant/tool messages, including
@@ -203,12 +194,13 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     await pipeAgentUIMessageStream(
       res,
       reply.id,
-      (onText, onTool) => finishAgentTurn(
-        result,
-        { sessionId: session.id, controller, reply, modelHistory, secrets },
-        onText,
-        onTool,
-      ),
+      (onText, onTool) =>
+        finishAgentTurn(
+          result,
+          { sessionId: session.id, controller, reply, modelHistory, secrets },
+          onText,
+          onTool,
+        ),
       async (error) => {
         await failAgentTurn(session.id, error, controller.signal, session.lastError);
       },

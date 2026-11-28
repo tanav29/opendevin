@@ -3,11 +3,11 @@ import { Sandbox } from "e2b";
 import { setTimeout } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
-import { LIMITS, WORKSPACE_PATH } from "./config.js";
-import { sanitizeRel, shellQuote } from "./sanitize.js";
-import { runSandbox, type CommandOutput, type SandboxResult } from "./sandbox-command.js";
-import { webTools } from "./web-tools.js";
-import { commandOutputTail, redactToolOutput, truncateOutput } from "./tool-output.js";
+import { LIMITS, WORKSPACE_PATH } from "../config.ts";
+import { sanitizeRel, shellQuote } from "../lib/sanitize.ts";
+import { runSandbox, type CommandOutput, type SandboxResult } from "../lib/lib.ts";
+import { webTools } from "./web-tools.ts";
+import { commandOutputTail, redactToolOutput, truncateOutput } from "./tool-output.ts";
 
 export type SandboxToolset = ReturnType<typeof sandboxTools>;
 

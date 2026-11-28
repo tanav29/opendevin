@@ -1,4 +1,4 @@
-import { prisma } from "./db/prisma.js";
+import { prisma } from "../db/prisma.ts";
 
 const GITHUB_API = "https://api.github.com";
 

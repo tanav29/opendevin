@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { currentUser } from "../lib.js";
-import { searchSkills, TOP_SKILLS } from "../skills.js";
+import { currentUser } from "../lib/lib.ts";
+import { searchSkills, TOP_SKILLS } from "../lib/skills.ts";
 
 // Proxy for the skills.sh catalog behind auth: the frontend modal searches
 // here instead of calling skills.sh directly (avoids CORS and keeps the

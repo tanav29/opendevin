@@ -1,7 +1,7 @@
 import { ApiClient, ConnectionConfig } from "e2b";
 import { Router } from "express";
-import { WORKSPACE_PATH } from "../config.js";
-import { HttpError, ownedSession, routeParam } from "../lib.js";
+import { WORKSPACE_PATH } from "../config.ts";
+import { HttpError, ownedSession, routeParam } from "../lib/lib.ts";
 
 const router = Router();
 

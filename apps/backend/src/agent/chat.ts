@@ -7,35 +7,35 @@ import {
   type ToolSet,
 } from "ai";
 import type { Response } from "express";
-import { prisma } from "./db/prisma.js";
+import { prisma } from "../db/prisma.ts";
 import {
   loadToolLog,
   sanitizeToolHistory,
   streamAgent,
   trimToolLog,
   type SkillSelection,
-} from "./agent.js";
+} from "./agent.ts";
 import {
   isChatEmulated,
   LIMITS,
   resolveChatModel,
   WORKSPACE_PATH,
-} from "./config.js";
+} from "../config.ts";
 import {
   connectSandboxTools,
   SHARED_FILE_PREFIX,
   type SandboxToolset,
-} from "./tools.js";
+} from "./tools.ts";
 import {
   hasUnrestoredWorkspace,
   snapshotWorkspaceDiff,
   withContinuityWarning,
-} from "./workspace.js";
-import { redactToolOutput, truncateOutput } from "./tool-output.js";
-import { projectEnvVars } from "./sanitize.js";
-import type { TurnKind } from "./lifecycle.js";
-import { workspaceOperations } from "./lifecycle.js";
-import { openLiveReply, type LiveReplyWriter, type ToolActivity } from "./live-reply.js";
+} from "../lib/workspace.ts";
+import { redactToolOutput, truncateOutput } from "./tool-output.ts";
+import { projectEnvVars } from "../lib/sanitize.ts";
+import type { TurnKind } from "../lib/lifecycle.ts";
+import { workspaceOperations } from "../lib/lifecycle.ts";
+import { openLiveReply, type LiveReplyWriter, type ToolActivity } from "../lib/live-reply.ts";
 
 type ActiveTurn = {
   controller: AbortController;

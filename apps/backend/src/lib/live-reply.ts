@@ -1,6 +1,6 @@
 import { createClient } from "@redis/client";
-import { LIMITS } from "./config.js";
-import type { TurnKind } from "./lifecycle.js";
+import { LIMITS } from "../config.ts";
+import type { TurnKind } from "./lifecycle.ts";
 
 export type ToolActivity = {
   id: string;

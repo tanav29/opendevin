@@ -1,21 +1,15 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Router } from "express";
-import { prisma } from "../db/prisma.js";
-import { runInitialTurn, stopAgentTurn } from "../chat.js";
-import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
-import { githubRepoPath, githubRequest, githubTokenForUser } from "../github.js";
-import {
-  currentUser,
-  HttpError,
-  ownedProject,
-  routeParam,
-  scheduleBackgroundTask,
-} from "../lib.js";
-import { workspaceLocked } from "../lifecycle.js";
-import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../sanitize.js";
-import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../sandbox.js";
-import { redactToolOutput } from "../tool-output.js";
+import { prisma } from "../db/prisma.ts";
+import { runInitialTurn, stopAgentTurn } from "../agent/chat.ts";
+import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.ts";
+import { githubRepoPath, githubRequest, githubTokenForUser } from "../lib/github.ts";
+import { currentUser, HttpError, ownedProject, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
+import { workspaceLocked } from "../lib/lifecycle.ts";
+import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../lib/sanitize.ts";
+import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
+import { redactToolOutput } from "../agent/tool-output.ts";
 
 const router = Router();
 const execFileAsync = promisify(execFile);

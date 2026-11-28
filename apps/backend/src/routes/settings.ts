@@ -1,8 +1,8 @@
 import { Router } from "express";
-import { prisma } from "../db/prisma.js";
-import { currentUser } from "../lib.js";
-import { resolveChatModel } from "../config.js";
-import { githubRequest, githubTokenForUser } from "../github.js";
+import { prisma } from "../db/prisma.ts";
+import { currentUser } from "../lib/lib.ts";
+import { resolveChatModel } from "../config.ts";
+import { githubRequest, githubTokenForUser } from "../lib/github.ts";
 
 const router = Router();
 router.get("/api/settings", async (req, res) => {

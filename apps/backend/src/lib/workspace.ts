@@ -1,8 +1,8 @@
 import { Sandbox } from "e2b";
-import { prisma } from "./db/prisma.js";
-import { DIFF_MAX_BYTES, MAX_UNTRACKED_FILES, WORKSPACE_PATH } from "./config.js";
-import { runSandbox } from "./sandbox-command.js";
-import { shellQuote } from "./sanitize.js";
+import { prisma } from "../db/prisma.ts";
+import { DIFF_MAX_BYTES, MAX_UNTRACKED_FILES, WORKSPACE_PATH } from "../config.ts";
+import { runSandbox } from "./lib.ts";
+import { shellQuote } from "./sanitize.ts";
 
 export const GIT_WORKSPACE_STATUS = "git status --porcelain=v1 -z -uall";
 

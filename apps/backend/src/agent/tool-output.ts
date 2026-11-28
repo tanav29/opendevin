@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
-import type { CommandOutput } from "./sandbox-command.js";
+import type { CommandOutput } from "../lib/lib.ts";
 
 // Keep both the command setup and the final error/summary when output is large.
 export function truncateOutput(text: string, maxChars: number): string {

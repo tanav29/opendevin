@@ -1,13 +1,13 @@
 import { Router } from "express";
 import { Sandbox } from "e2b";
-import { prisma } from "../db/prisma.js";
-import { resolveChatModel } from "../config.js";
-import { currentUser, HttpError, ownedSession, routeParam } from "../lib.js";
-import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../sandbox.js";
-import { activeTurns, stopAgentTurn } from "../chat.js";
-import { getLifecycle } from "../lifecycle.js";
-import { readLiveReply } from "../live-reply.js";
-import { FRESH_CLONE_WARNING, snapshotWorkspaceDiff, withContinuityWarning } from "../workspace.js";
+import { prisma } from "../db/prisma.ts";
+import { resolveChatModel } from "../config.ts";
+import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
+import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../agent/sandbox.ts";
+import { activeTurns, stopAgentTurn } from "../agent/chat.ts";
+import { getLifecycle } from "../lib/lifecycle.ts";
+import { readLiveReply } from "../lib/live-reply.ts";
+import { FRESH_CLONE_WARNING, snapshotWorkspaceDiff, withContinuityWarning } from "../lib/workspace.ts";
 import {
   checkpointMetadata,
   createCheckpointSandbox,
@@ -15,12 +15,12 @@ import {
   findCheckpoint,
   lockWorkspace,
   saveCheckpoint,
-} from "../checkpoints.js";
+} from "../lib/checkpoints.ts";
 
 const router = Router();
 
 async function idleWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>) {
-  if (activeTurns.has(owner.id) || (owner.status === "running" && await readLiveReply(owner.id)))
+  if (activeTurns.has(owner.id) || (owner.status === "running" && (await readLiveReply(owner.id))))
     throw new HttpError(409, "Stop the active agent turn before changing checkpoints.");
   // Match the lifecycle's interrupted state after a process restart.
   const interrupted =
@@ -248,7 +248,10 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   if (owner.archivedAt) {
     return res.status(409).json({ error: "Archived sessions cannot be reconnected." });
   }
-  if (activeTurns.has(owner.id) || (owner.status === "running" && await readLiveReply(owner.id))) {
+  if (
+    activeTurns.has(owner.id) ||
+    (owner.status === "running" && (await readLiveReply(owner.id)))
+  ) {
     return res.status(409).json({
       code: "agent_busy",
       error: "Stop the active agent turn before reconnecting the sandbox.",

@@ -8,6 +8,7 @@ export default defineConfig({
     // environment variables are reliably available. Database commands still
     // use the real DATABASE_URL when it is configured.
     url:
-      process.env.DATABASE_URL ?? "postgresql://placeholder:placeholder@localhost:5432/placeholder",
+      process.env.DATABASE_URL ??
+      "postgresql://placeholder:placeholder@localhost:5432/placeholder",
   },
 });

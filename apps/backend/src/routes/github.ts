@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { fetchGitHubProfile, githubTokenForUser, listUserRepos } from "../github.js";
-import { currentUser } from "../lib.js";
+import { fetchGitHubProfile, githubTokenForUser, listUserRepos } from "../lib/github.ts";
+import { currentUser } from "../lib/lib.ts";
 
 const router = Router();
 

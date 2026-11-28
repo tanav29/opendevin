@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { Sandbox } from "e2b";
-import { prisma } from "./db/prisma.js";
-import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "./config.js";
-import { CHECKPOINT_SCRIPT } from "./checkpoint-script.js";
-import { ensureRipgrep, killSandbox, provisionSandbox, runSandbox } from "./sandbox.js";
-import { projectEnvVars, shellQuote } from "./sanitize.js";
-import { HttpError } from "./lib.js";
-import type { ownedSession } from "./lib.js";
-import { CHECKPOINT_LEASE_MS, workspaceLocked, workspaceOperations } from "./lifecycle.js";
+import { prisma } from "../db/prisma.ts";
+import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "../config.ts";
+import { CHECKPOINT_SCRIPT } from "./checkpoint-script.ts";
+import { ensureRipgrep, killSandbox, provisionSandbox, runSandbox } from "../agent/sandbox.ts";
+import { projectEnvVars, shellQuote } from "./sanitize.ts";
+import { HttpError } from "./lib.ts";
+import type { ownedSession } from "./lib.ts";
+import { CHECKPOINT_LEASE_MS, workspaceLocked, workspaceOperations } from "./lifecycle.ts";
 
 type Owner = Awaited<ReturnType<typeof ownedSession>>;
 export const CHECKPOINT_MAX_BYTES = 20 * 1024 * 1024;
