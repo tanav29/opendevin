@@ -1,28 +1,13 @@
 import { tool } from "ai";
 import { Sandbox } from "e2b";
-import { lookup } from "node:dns";
-import { get as httpGet, type IncomingMessage } from "node:http";
-import { get as httpsGet } from "node:https";
-import { isIP } from "node:net";
-import { StringDecoder } from "node:string_decoder";
 import { setTimeout } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import { LIMITS, WORKSPACE_PATH } from "../config.ts";
 import { sanitizeRel, shellQuote } from "../lib/sanitize.ts";
-import {
-  runSandbox,
-  type CommandOutput,
-  type SandboxResult,
-} from "../lib/lib.ts";
-import {
-  commandOutputTail,
-  redactToolOutput,
-  truncateOutput,
-} from "./tool-output.ts";
+import { runSandbox, type CommandOutput } from "../lib/lib.ts";
+import { redactToolOutput } from "./tool-output.ts";
 import { webSearch } from "@exalabs/ai-sdk";
-
-export const tools = {};
 
 export type SandboxToolset = ReturnType<typeof sandboxTools>;
 
@@ -60,21 +45,96 @@ export async function connectSandboxTools(
   }
 }
 
+export function truncateOutput(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const marker = "\n... [output truncated] ...\n";
+  if (maxChars <= marker.length) return marker.slice(0, maxChars);
+  const kept = maxChars - marker.length;
+  const head = Math.floor(kept / 2);
+  return text.slice(0, head) + marker + text.slice(text.length - (kept - head));
+}
+
+function commandOutputTail(maxChars: number, secrets: string[]) {
+  const maxLineChars = 12_000;
+  const lineEdgeChars = maxLineChars / 2 - 1;
+  const secretLines = secrets.flatMap((secret) => secret.split(/\r?\n/));
+  const lineState = () => ({ pending: "", overflow: false, privateKey: false });
+  const streams = { stdout: lineState(), stderr: lineState() };
+  const marker = "[earlier output truncated]\n";
+  const tailLimit = maxChars - marker.length;
+  let tail = "";
+  let truncated = false;
+
+  const append: CommandOutput = (stream, chunk) => {
+    const state = streams[stream];
+    // Keep partial lines until the next chunk so split credentials can be redacted.
+    const lines = (state.pending + chunk).split("\n");
+    state.pending = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = stripVTControlCharacters(raw.replace(/\r$/, ""));
+      const overflow = state.overflow || line.length > maxLineChars;
+      state.overflow = false;
+
+      const startsKey = /-----BEGIN [^-]*PRIVATE KEY-----/.test(line);
+      const insideKey = state.privateKey || startsKey;
+      state.privateKey =
+        insideKey && !/-----END [^-]*PRIVATE KEY-----/.test(line);
+      if (insideKey && !startsKey) continue;
+
+      let safe = "[redacted private key]";
+      if (!startsKey) {
+        safe = overflow
+          ? "[long line omitted]"
+          : redactToolOutput(line, secretLines);
+      }
+      tail += (stream === "stderr" ? "[stderr] " : "") + safe + "\n";
+      if (tail.length > tailLimit) {
+        truncated = true;
+        tail = tail.slice(-tailLimit);
+      }
+    }
+    if (state.pending.length > maxLineChars) {
+      state.overflow = true;
+      state.pending =
+        state.pending.slice(0, lineEdgeChars) +
+        "…" +
+        state.pending.slice(-lineEdgeChars);
+    }
+  };
+
+  return { append, read: () => (truncated ? marker : "") + tail };
+}
+
 export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
   const cwd = WORKSPACE_PATH;
-  return {
-    ...workspaceTools(
-      {
-        run: (command, timeoutMs, onOutput) =>
-          runSandbox(sandbox, command, cwd, timeoutMs, undefined, onOutput),
-        read: (path) => sandbox.files.read(`${cwd}/${path}`),
-        write: (path, content) =>
-          sandbox.files.write(`${cwd}/${path}`, content),
-      },
-      secrets,
-    ),
+  const workspace = {
+    run: (command: string, timeoutMs?: number, onOutput?: CommandOutput) =>
+      runSandbox(sandbox, command, cwd, timeoutMs, undefined, onOutput),
+    read: (path: string) => sandbox.files.read(`${cwd}/${path}`),
+    write: (path: string, content: string) =>
+      sandbox.files.write(`${cwd}/${path}`, content),
+  };
 
-    ask_user: tool({
+  // Preserve search errors through the output-limiting pipe.
+  async function discover(command: string, limit: number) {
+    const result = await workspace.run(
+      `bash -o pipefail -c ${shellQuote(`${command} | head -n ${limit + 1}`)}`,
+    );
+    if (![0, 1, 141].includes(result.exitCode) || result.stderr.trim()) {
+      return `Search failed (exit=${result.exitCode}): ${truncateOutput(result.stderr || result.stdout, 2000)}`;
+    }
+    const lines = result.stdout.trimEnd().split("\n").filter(Boolean);
+    if (!lines.length) return "No matches.";
+    return (
+      truncateOutput(lines.slice(0, limit).join("\n"), LIMITS.toolStdoutChars) +
+      (lines.length > limit
+        ? "\nMore results; narrow the path/pattern or increase limit."
+        : "")
+    );
+  }
+  return {
+    // have to improve it as so that it use more comprehensive way like what shadcn https://ui.shadcn.com/docs/components/base/questionnaire
+    questionaire: tool({
       description:
         "Ask a blocking clarification in a questionnaire with 2-6 options and a custom answer field. Wait for submission; the answer will be returned as this tool's result. Make reasonable assumptions for routine choices.",
       inputSchema: z.object({
@@ -88,7 +148,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
       execute: async () =>
         "Questionnaire shown. Waiting for the user to submit an answer.",
     }),
-    share_file: tool({
+    shareFile: tool({
       description:
         "Share a workspace file as a download card. Use when the user requests a file. The card appears automatically; do not repeat its link or name in your reply.",
       inputSchema: z.object({
@@ -117,7 +177,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         }
       },
     }),
-    update_plan: tool({
+    updatePlan: tool({
       description:
         "Publish progress for multi-step work. Skip for simple tasks. Statuses: pending|in_progress|done.",
       inputSchema: z.object({
@@ -140,78 +200,8 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
       }),
       execute: async ({ tasks }) => `__PLAN__${JSON.stringify(tasks)}`,
     }),
-  };
-}
 
-const fileReadInput = z.object({
-  path: z.string().describe("Relative file path, e.g. 'package.json'"),
-  start_line: z.number().int().min(1).default(1),
-  line_count: z.number().int().min(1).max(500).default(200),
-});
-
-export function workspaceTools(
-  workspace: {
-    run: (
-      command: string,
-      timeoutMs?: number,
-      onOutput?: CommandOutput,
-    ) => Promise<SandboxResult>;
-    read: (path: string) => Promise<string>;
-    write: (path: string, content: string) => Promise<unknown>;
-  },
-  secrets: string[] = [],
-) {
-  async function readFile(
-    { path, start_line, line_count }: z.output<typeof fileReadInput>,
-    maxChars: number = LIMITS.toolFileReadChars,
-  ) {
-    const rel = sanitizeRel(path);
-    if (rel === null || rel === "")
-      return "Invalid path: must be a workspace-relative file, without '..'.";
-    const content = await workspace.read(rel);
-    const lines = content.split(/\r?\n/);
-    if (lines.at(-1) === "") lines.pop();
-    if (!lines.length) return `${rel}: empty file.`;
-    if (start_line > lines.length)
-      return `${rel}: ${lines.length} lines; start_line is past EOF.`;
-    const selected: string[] = [];
-    let chars = 0;
-    for (
-      let i = start_line - 1;
-      i < Math.min(lines.length, start_line - 1 + line_count);
-      i++
-    ) {
-      const line = `${i + 1}: ${lines[i]}`;
-      if (selected.length && chars + line.length + 1 > maxChars) break;
-      selected.push(truncateOutput(line, maxChars));
-      chars += line.length + 1;
-    }
-    const end = start_line + selected.length - 1;
-    return (
-      `${rel} (${start_line}-${end} of ${lines.length} lines)\n${selected.join("\n")}` +
-      (end < lines.length ? `\nContinue with start_line=${end + 1}.` : "")
-    );
-  }
-  // Preserve search errors through the output-limiting pipe.
-  async function discover(command: string, limit: number) {
-    const result = await workspace.run(
-      `bash -o pipefail -c ${shellQuote(`${command} | head -n ${limit + 1}`)}`,
-    );
-    if (![0, 1, 141].includes(result.exitCode) || result.stderr.trim()) {
-      return `Search failed (exit=${result.exitCode}): ${truncateOutput(result.stderr || result.stdout, 2000)}`;
-    }
-    const lines = result.stdout.trimEnd().split("\n").filter(Boolean);
-    if (!lines.length) return "No matches.";
-    return (
-      truncateOutput(lines.slice(0, limit).join("\n"), LIMITS.toolStdoutChars) +
-      (lines.length > limit
-        ? "\nMore results; narrow the path/pattern or increase limit."
-        : "")
-    );
-  }
-
-  return {
-    list_files: tool({
+    listFiles: tool({
       description:
         "Find workspace files by filename glob (e.g. '*.ts'). Excludes .git/node_modules. Narrow path/pattern before reading.",
       inputSchema: z.object({
@@ -231,35 +221,8 @@ export function workspaceTools(
         );
       },
     }),
-    read_file: tool({
-      description:
-        "Read a workspace text file with line numbers. Use start_line/line_count for targeted reads; line numbers are not file content.",
-      inputSchema: fileReadInput,
-      execute: (input) => readFile(input),
-    }),
-    read_files: tool({
-      description:
-        "Read 2–8 independent workspace text files or line ranges concurrently. Prefer this when several paths are known. Returns a result per entry in input order with a shared output budget.",
-      inputSchema: z.object({ files: z.array(fileReadInput).min(2).max(8) }),
-      execute: async ({ files }) => {
-        const maxChars = Math.floor(LIMITS.toolFileReadChars / files.length);
-        return Promise.all(
-          files.map(async (file) => {
-            try {
-              return {
-                path: file.path,
-                output: await readFile(file, maxChars),
-              };
-            } catch {
-              return { path: file.path, error: "Could not read this file." };
-            }
-          }),
-        );
-      },
-    }),
-    run_command: tool({
-      description:
-        "Run a workspace shell command; returns exit code and bounded stdout/stderr, including failures. Batch independent inspections in one call. No sudo. Background servers with nohup ... &.",
+    runCommand: tool({
+      description: "Run a shell command",
       inputSchema: z.object({
         command: z
           .string()
@@ -317,7 +280,28 @@ export function workspaceTools(
         }
       },
     }),
-    write_file: tool({
+    readFile: tool({
+      description:
+        "Read a workspace text file with line numbers. Use start_line/line_count for targeted reads; line numbers are not file content.",
+      inputSchema: z.object({
+        path: z.string().describe("Workspace-relative file path"),
+        start_line: z.number().int().min(1).default(1),
+        line_count: z.number().int().min(1).max(500).default(200),
+      }),
+      execute: async ({ path, start_line, line_count }) => {
+        const rel = sanitizeRel(path);
+        if (!rel) return "Invalid workspace-relative file path.";
+        const lines = (await workspace.read(rel)).split(/\r?\n/);
+        if (lines.at(-1) === "") lines.pop();
+        if (!lines.length) return "Empty file.";
+        if (start_line > lines.length) return `File has ${lines.length} lines.`;
+        return lines
+          .slice(start_line - 1, start_line - 1 + line_count)
+          .map((line, index) => `${start_line + index}: ${line}`)
+          .join("\n");
+      },
+    }),
+    writeFile: tool({
       description:
         "Write or overwrite a text file in the workspace. Path is relative to workspace root.",
       inputSchema: z.object({
@@ -335,7 +319,7 @@ export function workspaceTools(
         return `Wrote ${rel} (${content.length} chars)`;
       },
     }),
-    edit_file: tool({
+    editFile: tool({
       description:
         "Patch a text file with an exact string replacement. Prefer over write_file for small changes. old_string must appear exactly once.",
       inputSchema: z.object({
@@ -367,9 +351,8 @@ export function workspaceTools(
         return `Patched ${rel} (${old_string.length} -> ${new_string.length} chars)`;
       },
     }),
-    search: tool({
-      description:
-        "Search workspace text with ripgrep. Use mode=files to locate files cheaply, or content for matching lines. Narrow dir/glob to reduce output. Excludes .git/node_modules.",
+    grep: tool({
+      description: "Search workspace with ripgrep.",
       inputSchema: z.object({
         pattern: z.string().min(1).max(300).describe("Regex, e.g. 'useState'"),
         dir: z.string().default(".").describe("Relative dir to search"),
@@ -386,12 +369,17 @@ export function workspaceTools(
         const rel = sanitizeRel(dir);
         if (rel === null) return "Invalid dir.";
         const target = shellQuote(rel ? `./${rel}` : ".");
-        const query = shellQuote(pattern);
-        const rgGlob = glob ? ` --glob ${shellQuote(glob)}` : "";
-        const grepGlob = glob ? ` --include=${shellQuote(glob)}` : "";
-        return discover(
-          `if command -v rg >/dev/null 2>&1; then rg ${mode === "files" ? "--files-with-matches" : "--no-heading --line-number"} --hidden${rgGlob} --glob '!.git' --glob '!node_modules' -M 500 -e ${query} -- ${target}; else grep -rIE${mode === "files" ? "l" : "n"} --exclude-dir=.git --exclude-dir=node_modules${grepGlob} -- ${query} ${target}; fi`,
-          limit,
+        const flags = mode === "files" ? "-l" : "-Hn --no-heading";
+        const filter = glob ? ` --glob ${shellQuote(glob)}` : "";
+        const { exitCode, stdout, stderr } = await workspace.run(
+          `rg ${flags}${filter} -e ${shellQuote(pattern)} -- ${target}`,
+        );
+        if (exitCode === 1) return "No matches.";
+        if (exitCode !== 0)
+          return truncateOutput(stderr, LIMITS.toolStderrChars);
+        return truncateOutput(
+          stdout.trimEnd().split("\n").slice(0, limit).join("\n"),
+          LIMITS.toolStdoutChars,
         );
       },
     }),
