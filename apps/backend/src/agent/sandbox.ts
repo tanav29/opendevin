@@ -31,7 +31,6 @@ export async function killSandbox(sandboxId: string): Promise<void> {
 export async function cloneRepo(
   sandbox: Sandbox,
   repo: string,
-  workspacePath: string,
   branch = "",
   token: string | null = null,
 ): Promise<boolean> {
@@ -39,7 +38,7 @@ export async function cloneRepo(
   const isGitHub = /^https:\/\/github\.com\//i.test(url);
   const cleanWorkspace = () =>
     sandbox.commands.run(
-      `rm -rf ${shellQuote(workspacePath)} && mkdir -p ${shellQuote(workspacePath)}`,
+      `rm -rf ${shellQuote(WORKSPACE_PATH)} && mkdir -p ${shellQuote(WORKSPACE_PATH)}`,
     );
   const authedUrl =
     token && isGitHub
@@ -50,7 +49,7 @@ export async function cloneRepo(
     const branchArg = targetBranch ? ` --branch ${shellQuote(targetBranch)}` : "";
     return runSandbox(
       sandbox,
-      `git clone --depth 1${branchArg} ${shellQuote(targetUrl)} ${shellQuote(workspacePath)}`,
+      `git clone --depth 1${branchArg} ${shellQuote(targetUrl)} ${shellQuote(WORKSPACE_PATH)}`,
       "/tmp",
       120_000,
     );
@@ -58,7 +57,7 @@ export async function cloneRepo(
 
   async function scrubOrigin() {
     await sandbox.commands
-      .run(`git -C ${shellQuote(workspacePath)} remote set-url origin ${shellQuote(url)}`)
+      .run(`git -C ${shellQuote(WORKSPACE_PATH)} remote set-url origin ${shellQuote(url)}`)
       .catch(() => undefined);
   }
 
@@ -81,7 +80,7 @@ export async function cloneRepo(
     }
     if (result.exitCode === 0) {
       await scrubOrigin();
-      const cwd = workspacePath;
+      const cwd = WORKSPACE_PATH;
       const fetchOut = await runSandbox(
         sandbox,
         `git fetch origin ${shellQuote(branch)} --depth 1`,
@@ -184,7 +183,6 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
         const selectedExists = await cloneRepo(
           sandbox,
           repo,
-          existing.workspacePath || WORKSPACE_PATH,
           existing.branch || "",
           token,
         );
@@ -228,7 +226,7 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
         const out = await runSandbox(
           sandbox,
           setup.slice(0, 2000),
-          existing.workspacePath || WORKSPACE_PATH,
+          WORKSPACE_PATH,
           300_000,
           envs,
         );
@@ -265,7 +263,7 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
 
     const diffBaseCommit = await readWorkspaceHead(
       sandbox,
-      existing.workspacePath || WORKSPACE_PATH,
+      WORKSPACE_PATH,
     ).catch(() => null);
     if (provisioningCanceled(sessionId)) {
       await killSandbox(sandbox.sandboxId);

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { Sandbox } from "e2b";
 import { prisma } from "../db/prisma.ts";
-import { resolveChatModel } from "../config.ts";
+import { resolveChatModel, WORKSPACE_PATH } from "../config.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../agent/sandbox.ts";
 import { activeTurns, stopAgentTurn } from "../agent/chat.ts";
@@ -173,7 +173,7 @@ router.get("/api/sessions/:id", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
   // toolLog/lastDiff can be ~100KB each and the UI never reads them here.
   const { toolLog: _toolLog, lastDiff: _lastDiff, ...safe } = owner;
-  return res.json(safe);
+  return res.json({ ...safe, workspacePath: WORKSPACE_PATH });
 });
 
 router.get("/api/sessions/:id/status", async (req, res) => {
@@ -225,7 +225,7 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     sandboxStatus: owner.sandboxStatus,
     sandboxAvailable,
     sandboxId: owner.sandboxId,
-    workspacePath: owner.workspacePath,
+    workspacePath: WORKSPACE_PATH,
     lastError: owner.lastError,
     checkpointError: owner.checkpointError,
     status: owner.status,

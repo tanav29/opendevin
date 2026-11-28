@@ -33,7 +33,7 @@ router.post("/api/sessions/:id/terminal", async (req, res) => {
       sandboxDomain: data.domain || connection.domain,
       envdVersion: data.envdVersion,
       envdAccessToken: data.envdAccessToken,
-      cwd: owner.workspacePath || WORKSPACE_PATH,
+      cwd: WORKSPACE_PATH,
     });
   } catch {
     throw new HttpError(503, "Terminal unavailable. Check that the sandbox is running.");

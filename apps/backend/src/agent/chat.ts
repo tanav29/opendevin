@@ -15,12 +15,7 @@ import {
   trimToolLog,
   type SkillSelection,
 } from "./agent.ts";
-import {
-  isChatEmulated,
-  LIMITS,
-  resolveChatModel,
-  WORKSPACE_PATH,
-} from "../config.ts";
+import { isChatEmulated, LIMITS, resolveChatModel } from "../config.ts";
 import {
   connectSandboxTools,
   SHARED_FILE_PREFIX,
@@ -35,7 +30,11 @@ import { redactToolOutput, truncateOutput } from "./tool-output.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import type { TurnKind } from "../lib/lifecycle.ts";
 import { workspaceOperations } from "../lib/lifecycle.ts";
-import { openLiveReply, type LiveReplyWriter, type ToolActivity } from "../lib/live-reply.ts";
+import {
+  openLiveReply,
+  type LiveReplyWriter,
+  type ToolActivity,
+} from "../lib/live-reply.ts";
 
 type ActiveTurn = {
   controller: AbortController;
@@ -459,10 +458,7 @@ export async function drainAgentStream(
   };
 }
 
-function turnExtras(
-  planJson: string | null,
-  usage: AgentUsage | undefined,
-) {
+function turnExtras(planJson: string | null, usage: AgentUsage | undefined) {
   const data: { plan?: string; usage?: string } = {};
   if (planJson) {
     try {
@@ -478,7 +474,8 @@ function turnExtras(
       inputTokens: usage.inputTokens ?? 0,
       outputTokens: usage.outputTokens ?? 0,
       totalTokens:
-        usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+        usage.totalTokens ??
+        (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
       at: new Date().toISOString(),
     }).slice(0, 500);
   }
@@ -518,7 +515,9 @@ export async function finishAgentTurn(
   );
 
   if (!turn.visibleText.trim())
-    throw new Error("The agent finished without an assistant response. Retry the task.");
+    throw new Error(
+      "The agent finished without an assistant response. Retry the task.",
+    );
   const content = turn.text.slice(0, LIMITS.replyChars);
   const toolLog = JSON.stringify(
     sanitizeToolHistory(
@@ -529,34 +528,18 @@ export async function finishAgentTurn(
   await snapshotWorkspaceDiff(sessionId);
   controller.signal.throwIfAborted();
   await prisma.$transaction([
-    prisma.message.create({ data: { id: reply.id, sessionId, role: "assistant", content } }),
+    prisma.message.create({
+      data: { id: reply.id, sessionId, role: "assistant", content },
+    }),
     prisma.projectSession.update({
       where: { id: sessionId },
-      data: { status: "idle", toolLog, ...turnExtras(turn.planJson, turn.usage) },
+      data: {
+        status: "idle",
+        toolLog,
+        ...turnExtras(turn.planJson, turn.usage),
+      },
     }),
   ]);
-}
-
-export function startAgentTurn(
-  sessionId: string,
-  opts: {
-    modelId: string;
-    apiKey?: string;
-    workspacePath: string;
-    repo: string | null;
-    branch: string;
-    modelHistory: ModelMessage[];
-    tools: SandboxToolset;
-    projectInstructions?: string;
-    skills?: SkillSelection[];
-  },
-  controller: AbortController,
-) {
-  if (activeTurns.get(sessionId)?.controller !== controller) {
-    throw new Error("The agent turn is not reserved for this session.");
-  }
-
-  return streamAgent({ ...opts, abortSignal: controller.signal });
 }
 
 export function stopAgentTurn(sessionId: string): boolean {
@@ -635,13 +618,8 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
     if (!controller) return;
     liveReply = await openLiveReply(sessionId, "initial", controller);
     if (!liveReply) return;
-    const workspacePath = session.workspacePath || WORKSPACE_PATH;
     const secrets = Object.values(projectEnvVars(session.project.envVars));
-    const connected = await connectSandboxTools(
-      session.sandboxId,
-      workspacePath,
-      secrets,
-    );
+    const connected = await connectSandboxTools(session.sandboxId, secrets);
     if (!connected) {
       await snapshotWorkspaceDiff(sessionId);
       await prisma.projectSession.update({
@@ -672,7 +650,6 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       {
         modelId,
         apiKey: configured.apiKey,
-        workspacePath,
         repo: session.project.repo,
         branch: session.branch,
         modelHistory,

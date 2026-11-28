@@ -60,7 +60,7 @@ router.get("/api/sessions/:id/git", async (req, res) => {
     try {
       const sandbox = await Sandbox.connect(owner.sandboxId);
       const run = (command: string) =>
-        runSandbox(sandbox, command, owner.workspacePath || WORKSPACE_PATH, 30_000);
+        runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
       const [current, status] = await Promise.all([
         run("git branch --show-current"),
         run(GIT_WORKSPACE_STATUS),
@@ -125,7 +125,7 @@ router.post("/api/sessions/:id/branch", async (req, res) => {
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
     const run = (command: string) =>
-      runSandbox(sandbox, command, owner.workspacePath || WORKSPACE_PATH, 30_000);
+      runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
     const current = await run("git branch --show-current");
     if (current.exitCode !== 0 || !current.stdout.trim())
       return res.status(409).json({ error: "Cannot rename a detached branch." });
@@ -168,7 +168,7 @@ router.get("/api/sessions/:id/diff", async (req, res) => {
     const sandbox = await Sandbox.connect(owner.sandboxId);
     const { diff, truncated } = await readWorkspaceDiff(
       sandbox,
-      owner.workspacePath || WORKSPACE_PATH,
+      WORKSPACE_PATH,
       recoveryPending ? null : owner.diffBaseCommit,
     );
     const recoveryPatch = recoveryPending ? { diff: persisted, capturedAt: persistedAt } : null;
@@ -229,7 +229,7 @@ router.get("/api/sessions/:id/files", async (req, res) => {
   }
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const { paths, truncated } = await listWorkspaceTree(sandbox, cwd);
     return res.json({ paths, truncated });
   } catch (error) {
@@ -253,7 +253,7 @@ router.get("/api/sessions/:id/file", async (req, res) => {
   }
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const content = await sandbox.files.read(`${cwd}/${rel}`);
     const text = typeof content === "string" ? content : "";
     const truncated = text.length > LIMITS.fileReadChars;
@@ -285,7 +285,7 @@ router.put("/api/sessions/:id/file", async (req, res) => {
   }
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const current = await sandbox.files.read(`${cwd}/${rel}`);
     const currentText = typeof current === "string" ? current : "";
     if (currentText.length > LIMITS.fileReadChars) {
@@ -314,7 +314,7 @@ router.post("/api/sessions/:id/revert", async (req, res) => {
   if (!owner.sandboxId) return res.status(409).json({ error: "Sandbox not ready." });
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const run = (command: string) => runSandbox(sandbox, command, cwd, 30_000);
     const checkout = await run(`git checkout -- ${shellQuote(rel)}`);
     const clean = await run(`git clean -f -- ${shellQuote(rel)}`);
@@ -337,7 +337,7 @@ router.post("/api/sessions/:id/devserver", async (req, res) => {
   if (!owner.sandboxId) return res.status(409).json({ error: "Sandbox not ready." });
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const project = owner.project as unknown as {
       devCommand?: string;
       devPort?: number;
@@ -425,7 +425,7 @@ router.get("/api/sessions/:id/commit/preflight", async (req, res) => {
   }
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const run = (command: string) => runSandbox(sandbox, command, cwd, 30_000);
     const [branch, status] = await Promise.all([
       run("git branch --show-current"),
@@ -498,7 +498,7 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
   }
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const cwd = owner.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const run = (command: string) => runSandbox(sandbox, command, cwd, 120_000);
     const current = await run("git branch --show-current");
     if (current.exitCode !== 0) {
@@ -722,7 +722,7 @@ router.post("/api/sessions/:id/publish-metadata", async (req, res) => {
   if (!owner.sandboxId) return res.status(409).json({ error: "Workspace is unavailable." });
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const { diff } = await readWorkspaceDiff(sandbox, owner.workspacePath || WORKSPACE_PATH);
+    const { diff } = await readWorkspaceDiff(sandbox, WORKSPACE_PATH);
     const generated = await generateText({
       model: createOpenRouter({ apiKey: configured.apiKey })(owner.model || configured.modelId),
       system:

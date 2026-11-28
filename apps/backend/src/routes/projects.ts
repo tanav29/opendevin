@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
 import { runInitialTurn, stopAgentTurn } from "../agent/chat.ts";
-import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.ts";
+import { LIMITS, resolveChatModel } from "../config.ts";
 import { githubRepoPath, githubRequest, githubTokenForUser } from "../lib/github.ts";
 import { currentUser, HttpError, ownedProject, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
 import { workspaceLocked } from "../lib/lifecycle.ts";
@@ -218,7 +218,6 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       status: "queued",
       sandboxId: "",
       sandboxStatus: "creating",
-      workspacePath: WORKSPACE_PATH,
       branch,
       baseBranch: branch,
       model: settings?.defaultModel || resolveChatModel().modelId,

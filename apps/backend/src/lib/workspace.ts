@@ -114,7 +114,7 @@ export async function snapshotWorkspaceDiff(sessionId: string): Promise<void> {
   try {
     const capturedAt = new Date();
     const sandbox = await Sandbox.connect(session.sandboxId);
-    const cwd = session.workspacePath || WORKSPACE_PATH;
+    const cwd = WORKSPACE_PATH;
     const diffBaseCommit = session.diffBaseCommit ?? (await readWorkspaceHead(sandbox, cwd));
     const { diff, truncated } = await readWorkspaceDiff(sandbox, cwd, diffBaseCommit);
     await prisma.projectSession.updateMany({

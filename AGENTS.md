@@ -9,3 +9,5 @@ Dont edit shadcn files in components/ui/
 We need a basic minimal shadcnish ui in `/apps/frontend`
 
 Test with `browse` cli and not `agent-browser`.
+
+Use `pnpm` for package manager.

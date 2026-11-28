@@ -97,8 +97,6 @@ async function runCheckpoint(
 }
 
 export async function saveCheckpoint(owner: Owner, sandbox: Sandbox, label: string) {
-  if (owner.workspacePath !== WORKSPACE_PATH)
-    throw new HttpError(422, "Only the managed workspace path supports checkpoints.");
   if (
     (await prisma.workspaceCheckpoint.count({ where: { sessionId: owner.id, kind: "manual" } })) >=
     20
@@ -217,7 +215,6 @@ export async function createFreshSessionSandbox(owner: Owner) {
       archivedAt: new Date(),
       sandboxStatus: "creating",
       status: "queued",
-      workspacePath: WORKSPACE_PATH,
       branch: owner.branch,
     },
   });
