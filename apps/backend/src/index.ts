@@ -2,7 +2,7 @@ import cors from "cors";
 import express from "express";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth/auth.ts";
-import { FRONTEND_ORIGINS, LIMITS } from "./config.ts";
+import { frontendOrigins, LIMITS } from "./config.ts";
 import { errorMiddleware } from "./lib/lib.ts";
 import chatRoutes from "./routes/chat.ts";
 import githubRoutes from "./routes/github.ts";
@@ -15,7 +15,7 @@ import workspaceRoutes from "./routes/workspace.ts";
 
 const app = express().disable("x-powered-by");
 
-app.use(cors({ origin: FRONTEND_ORIGINS, credentials: true }));
+app.use(cors({ origin: frontendOrigins, credentials: true }));
 app.all("/api/auth/*splat", toNodeHandler(auth));
 app.use(express.json({ limit: LIMITS.routerJsonLimit }));
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
