@@ -27,8 +27,11 @@ import {
   snapshotWorkspaceDiff,
   withContinuityWarning,
 } from "../lib/workspace.ts";
-import { redactToolOutput, truncateOutput } from "./tool-output.ts";
-import { questionnaireMarkerJson, questionnaireSchema } from "./questionnaire.ts";
+import { redactToolOutput, truncateOutput } from "./tools.ts";
+import {
+  questionnaireMarkerJson,
+  questionnaireSchema,
+} from "./questionnaire.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import type { TurnKind } from "../lib/lifecycle.ts";
 import { workspaceOperations } from "../lib/lifecycle.ts";
@@ -313,11 +316,7 @@ export async function drainAgentStream(
     } else if (p.type === "tool-call") {
       const name = p.toolName;
       if (name === "updatePlan") continue;
-      if (
-        onTool &&
-        name !== "ask_user" &&
-        name !== "share_file"
-      ) {
+      if (onTool && name !== "ask_user" && name !== "share_file") {
         const activity: ToolActivity = {
           id: crypto.randomUUID(),
           name,
@@ -405,11 +404,7 @@ export async function drainAgentStream(
         visibleText += marker;
         write(marker);
       }
-      if (
-        !call &&
-        name !== "share_file" &&
-        !(onTool && name === "ask_user")
-      ) {
+      if (!call && name !== "share_file" && !(onTool && name === "ask_user")) {
         write(toolDoneMarker(name, p.type, output, secrets));
       }
       if (p.type === "tool-result") {

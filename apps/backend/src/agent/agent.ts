@@ -6,7 +6,7 @@ import {
   type ModelMessage,
   type ToolSet,
 } from "ai";
-import { redactToolOutput, truncateOutput } from "./tool-output.ts";
+import { redactToolOutput, truncateOutput } from "./tools.ts";
 import {
   env,
   model,
@@ -47,15 +47,22 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
   return streamText({
     model,
-    system: buildSystemPrompt(opts.repo, opts.branch, opts.projectInstructions, opts.skills),
+    system: buildSystemPrompt(
+      opts.repo,
+      opts.branch,
+      opts.projectInstructions,
+      opts.skills,
+    ),
     messages: opts.modelHistory,
     prepareStep: ({ messages, stepNumber }) => ({
       messages: compactToolContext(messages),
-      activeTools: env.NODE_ENV === "test"
-        ? (resumesQuestion ? [] : (EMULATED_TOOL_STAGES[stepNumber] ?? [])).filter(
-            (name) => Object.hasOwn(opts.tools, name),
-          )
-        : undefined,
+      activeTools:
+        env.NODE_ENV === "test"
+          ? (resumesQuestion
+              ? []
+              : (EMULATED_TOOL_STAGES[stepNumber] ?? [])
+            ).filter((name) => Object.hasOwn(opts.tools, name))
+          : undefined,
     }),
     tools: opts.tools,
     stopWhen: AGENT_STOP,

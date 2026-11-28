@@ -28,7 +28,8 @@ const questionItemSchema = z
   .refine(
     (item) =>
       (item.choices.length > 0 || item.input) &&
-      new Set(item.choices.map(({ value }) => value)).size === item.choices.length,
+      new Set(item.choices.map(({ value }) => value)).size ===
+        item.choices.length,
     "Provide choices with unique values, a freeform input, or both",
   );
 
@@ -49,15 +50,21 @@ export function questionnaireMarkerJson(value: unknown) {
     .replace(/'/g, "&#39;");
 }
 
-function parseAnswers(items: z.infer<typeof questionItemSchema>[], answer: string) {
+function parseAnswers(
+  items: z.infer<typeof questionItemSchema>[],
+  answer: string,
+) {
   let value: unknown;
   try {
     value = JSON.parse(answer);
   } catch {
     return null;
   }
-  const parsed = z.record(z.string(), z.array(z.string().trim().min(1).max(1000))).safeParse(value);
-  if (!parsed.success || Object.keys(parsed.data).length !== items.length) return null;
+  const parsed = z
+    .record(z.string(), z.array(z.string().trim().min(1).max(1000)))
+    .safeParse(value);
+  if (!parsed.success || Object.keys(parsed.data).length !== items.length)
+    return null;
   for (const item of items) {
     if (!Object.hasOwn(parsed.data, item.name)) return null;
     const answers = parsed.data[item.name];
@@ -65,13 +72,18 @@ function parseAnswers(items: z.infer<typeof questionItemSchema>[], answer: strin
     const choices = new Set(item.choices.map((choice) => choice.value));
     const selected = new Set(answers.filter((answer) => choices.has(answer)));
     const other = answers.length - selected.size;
-    if ((!item.multiple && answers.length > 1) || other > (item.input ? 1 : 0)) return null;
+    if ((!item.multiple && answers.length > 1) || other > (item.input ? 1 : 0))
+      return null;
   }
   return parsed.data;
 }
 
 // Keep the answer in model tool history, while the UI stores only completion state.
-export function answerQuestionnaire(content: string, history: ModelMessage[], answer: string) {
+export function answerQuestionnaire(
+  content: string,
+  history: ModelMessage[],
+  answer: string,
+) {
   const match = [...content.matchAll(/<div data-question='(.*)'>/g)].at(-1);
   if (!match) return null;
   try {
@@ -86,14 +98,16 @@ export function answerQuestionnaire(content: string, history: ModelMessage[], an
     );
     const call = calls.at(-1);
     if (!call || call.type !== "tool-call") return null;
-    if (question.toolCallId && question.toolCallId !== call.toolCallId) return null;
+    if (question.toolCallId && question.toolCallId !== call.toolCallId)
+      return null;
     let output: ToolResultPart["output"] = { type: "text", value: answer };
     if (Array.isArray(question.items)) {
       if (question.toolCallId !== call.toolCallId) return null;
       const input = questionnaireSchema.safeParse(call.input);
       if (!input.success) return null;
       const answers = parseAnswers(input.data.items, answer);
-      if (!answers) return { error: "Check your questionnaire answers and try again." };
+      if (!answers)
+        return { error: "Check your questionnaire answers and try again." };
       output = { type: "json", value: { answers } };
     } else {
       const input = call.input as { question?: string };
@@ -109,7 +123,11 @@ export function answerQuestionnaire(content: string, history: ModelMessage[], an
       return {
         ...message,
         content: message.content.map((part) => {
-          if (part.type !== "tool-result" || part.toolCallId !== call.toolCallId) return part;
+          if (
+            part.type !== "tool-result" ||
+            part.toolCallId !== call.toolCallId
+          )
+            return part;
           updated = true;
           return { ...part, output };
         }),
