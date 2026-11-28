@@ -167,6 +167,8 @@ test("Express routes handle errors, ownership, and sandbox reconnects", async (t
       const fetchMock = t.mock.method(globalThis, "fetch", async (input, init) => {
         const url = String(input);
         if (!url.startsWith("https://api.github.com/")) return originalFetch(input, init);
+        assert.equal(new Headers(init?.headers).get("authorization"), "Bearer test-token");
+        assert.ok(init?.signal instanceof AbortSignal);
         if (init?.method === "POST") {
           posted = JSON.parse(String(init.body));
           return Response.json(
@@ -195,6 +197,38 @@ test("Express routes handle errors, ownership, and sandbox reconnects", async (t
       fetchMock.mock.restore();
     },
   );
+  await t.test("shares exact Git paths between preflight and commit confirmation", async (t) => {
+    const filename = "  untracked über file.txt";
+    const status = ["R  renamed.txt", "original.txt", `D  ${filename}`, `?? ${filename}`, ""].join(
+      "\0",
+    );
+    t.mock.method(Sandbox, "connect", async () => ({
+      commands: {
+        run: async (command: string) => {
+          const outputs: Record<string, string> = {
+            "git branch --show-current": "feature\n",
+            "git status --porcelain=v1 -z -uall": status,
+          };
+          assert.ok(command in outputs, `Unexpected Git command: ${command}`);
+          return { stdout: outputs[command], exitCode: 0 };
+        },
+      },
+    }));
+    const preflight = await request("/api/sessions/session/commit/preflight");
+    assert.equal(preflight.status, 200);
+    assert.equal(preflight.body.changedFileCount, 3);
+    assert.deepEqual(preflight.body.untrackedFiles, [filename]);
+    assert.equal(preflight.body.untrackedCount, 1);
+
+    const commit = await request("/api/sessions/session/commit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "Update file", files: [filename] }),
+    });
+    assert.equal(commit.status, 409);
+    assert.equal(commit.body.code, "untracked_files");
+    assert.deepEqual(commit.body.untrackedFiles, [filename]);
+  });
   await t.test(
     "requires confirmation before replacing a workspace with a saved patch",
     async () => {

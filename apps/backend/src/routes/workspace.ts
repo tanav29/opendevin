@@ -3,9 +3,14 @@ import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText } from "ai";
 import { Router } from "express";
 import { prisma } from "../db/prisma.js";
-import { resolveChatModel, WORKSPACE_PATH } from "../config.js";
-import { LIMITS } from "../config.js";
-import { githubHeaders, githubIdentityForToken, githubTokenForUser } from "../github.js";
+import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
+import {
+  githubIdentityForToken,
+  githubRepoPath,
+  githubRequest,
+  githubTokenForUser,
+  listBranchPullRequests,
+} from "../github.js";
 import {
   currentUser,
   ownedSession,
@@ -23,14 +28,19 @@ import {
 import { probePort, runSandbox, waitForPort } from "../sandbox.js";
 import { activeTurns } from "../chat.js";
 import { GitHistoryError, readBranchCommits } from "../git-history.js";
+import { redactToolOutput } from "../tool-output.js";
 import {
+  GIT_WORKSPACE_STATUS,
   hasUnrestoredWorkspace,
   listWorkspaceTree,
+  parseWorkspaceStatus,
   readWorkspaceDiff,
   snapshotWorkspaceDiff,
 } from "../workspace.js";
 
 const router = Router();
+// oxlint-disable-next-line no-control-regex -- Git titles and commit subjects must be single-line text.
+const ASCII_CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/;
 
 function validPublishBase(raw: string): boolean {
   return Boolean(
@@ -45,6 +55,8 @@ function validPublishBase(raw: string): boolean {
 
 router.get("/api/sessions/:id/git", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
+  const repo = parseGitHubRepo(owner.project.repo || "");
+  const token = repo ? await githubTokenForUser(owner.project.userId) : null;
   let branch = owner.branch;
   let files: { path: string; staged: string; unstaged: string }[] = [];
   let commits: { hash: string; subject: string }[] = [];
@@ -57,25 +69,17 @@ router.get("/api/sessions/:id/git", async (req, res) => {
         runSandbox(sandbox, command, owner.workspacePath || WORKSPACE_PATH, 30_000);
       const [current, status] = await Promise.all([
         run("git branch --show-current"),
-        run("git status --porcelain=v1 -z -uall"),
+        run(GIT_WORKSPACE_STATUS),
       ]);
       if (current.exitCode !== 0 || status.exitCode !== 0)
         throw new Error("Git workspace is unavailable.");
       branch = current.stdout.trim() || branch;
-      const entries = status.stdout.split("\0");
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        if (!entry) continue;
-        files.push({
-          path: entry.slice(3),
-          staged: entry[0] === "?" ? "" : entry[0].trim(),
-          unstaged: entry[1] === "?" ? "?" : entry[1].trim(),
-        });
-        if (/[RC]/.test(entry.slice(0, 2))) i++;
-      }
+      files = parseWorkspaceStatus(status.stdout).map(({ path, index, worktree }) => ({
+        path,
+        staged: index === "?" ? "" : index.trim(),
+        unstaged: worktree.trim(),
+      }));
       try {
-        const repo = parseGitHubRepo(owner.project.repo || "");
-        const token = await githubTokenForUser(owner.project.userId);
         const url =
           repo && token
             ? `https://oauth2:${token}@github.com/${repo.owner}/${repo.name}.git`
@@ -92,39 +96,11 @@ router.get("/api/sessions/:id/git", async (req, res) => {
     }
   } else workspaceError = "Workspace is unavailable. Reconnect to see changes and commits.";
 
-  const repo = parseGitHubRepo(owner.project.repo || "");
-  const token = await githubTokenForUser(owner.project.userId);
-  let pullRequests: {
-    number: number;
-    title: string;
-    url: string;
-    state: string;
-  }[] = [];
+  let pullRequests: Awaited<ReturnType<typeof listBranchPullRequests>> = [];
   let pullRequestError = "";
   if (repo && token && branch) {
-    const root = `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
-    const headers = githubHeaders(token);
     try {
-      const getPages = async (url: string): Promise<any[]> => {
-        const items: any[] = [];
-        let next = url;
-        while (next) {
-          const response = await fetch(next, { headers });
-          if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
-          items.push(...((await response.json()) as any[]));
-          next = response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] || "";
-        }
-        return items;
-      };
-      const pulls = await getPages(
-        `${root}/pulls?state=all&head=${encodeURIComponent(`${repo.owner}:${branch}`)}&per_page=100`,
-      );
-      pullRequests = pulls.map((pr) => ({
-        number: pr.number,
-        title: pr.title,
-        url: pr.html_url,
-        state: pr.merged_at ? "merged" : pr.state,
-      }));
+      pullRequests = await listBranchPullRequests(repo, branch, token);
     } catch {
       pullRequestError = "Could not load pull requests from GitHub.";
     }
@@ -457,26 +433,26 @@ router.get("/api/sessions/:id/commit/preflight", async (req, res) => {
     const sandbox = await Sandbox.connect(owner.sandboxId);
     const cwd = owner.workspacePath || WORKSPACE_PATH;
     const run = (command: string) => runSandbox(sandbox, command, cwd, 30_000);
-    const branch = await run("git branch --show-current");
-    const status = await run("git status --porcelain=v1 -uall");
+    const [branch, status] = await Promise.all([
+      run("git branch --show-current"),
+      run(GIT_WORKSPACE_STATUS),
+    ]);
     if (branch.exitCode !== 0 || status.exitCode !== 0) {
       return res.status(409).json({ error: "Commit preflight failed: Git workspace is invalid." });
     }
     const sourceBranch =
       sanitizeBranch(branch.stdout.trim()) || sanitizeBranch(owner.branch) || "HEAD";
-    const entries = (status.stdout || "").split("\n").filter(Boolean);
-    const untrackedFiles = entries
-      .filter((entry) => entry.startsWith("?? "))
-      .map((entry) => entry.slice(3).trim())
-      .filter(Boolean)
-      .slice(0, 20);
+    const changes = parseWorkspaceStatus(status.stdout);
+    const untrackedFiles = changes
+      .filter((change) => change.index === "?")
+      .map((change) => change.path);
     return res.json({
       repo: owner.project.repo,
       sourceBranch,
       destinationBranch: sourceBranch,
-      changedFileCount: entries.length,
-      untrackedFiles,
-      untrackedCount: entries.filter((entry) => entry.startsWith("?? ")).length,
+      changedFileCount: changes.length,
+      untrackedFiles: untrackedFiles.slice(0, 20),
+      untrackedCount: untrackedFiles.length,
     });
   } catch (error) {
     console.error("Commit preflight failed", error);
@@ -507,7 +483,7 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
     });
   }
   const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
-  if (!message || message.length > 200 || /[\r\n\x00-\x1f\x7f]/.test(message))
+  if (!message || message.length > 200 || ASCII_CONTROL_CHARACTERS.test(message))
     return res
       .status(400)
       .json({ error: "Enter a commit message of at most 200 characters on one line." });
@@ -537,10 +513,7 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
     const sourceBranch = sanitizeBranch(current.stdout.trim());
     let destinationBranch = sourceBranch;
     if (req.body?.forPullRequest === true) {
-      const repoResponse = await fetch(
-        `https://api.github.com/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.name)}`,
-        { headers: githubHeaders(token) },
-      );
+      const repoResponse = await githubRequest(githubRepoPath(slug), token);
       if (!repoResponse.ok)
         return res
           .status(repoResponse.status)
@@ -575,33 +548,19 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
         .json({ error: "Cannot push a detached HEAD. Check out a branch and retry." });
     }
     const authedPushUrl = `https://oauth2:${token}@github.com/${slug.owner}/${slug.name}.git`;
-    const status = await run("git status --porcelain=v1 -z -uall");
+    const status = await run(GIT_WORKSPACE_STATUS);
     if (status.exitCode !== 0) {
       return res.status(409).json({ error: "Commit preflight failed: git status failed." });
     }
-    const parts = status.stdout.split("\0");
-    const changes: { path: string; oldPath?: string; untracked: boolean }[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      const entry = parts[i];
-      if (!entry) continue;
-      const change: { path: string; oldPath?: string; untracked: boolean } = {
-        path: entry.slice(3),
-        untracked: entry.startsWith("?? "),
-      };
-      if (/[RC]/.test(entry.slice(0, 2))) change.oldPath = parts[++i];
-      changes.push(change);
-    }
+    const changes = parseWorkspaceStatus(status.stdout);
     const requested = selected?.length ? new Set<string>(selected) : null;
-    if (
-      requested &&
-      [...requested].some((path) => !changes.some((change) => change.path === path))
-    ) {
+    const included = changes.filter((change) => !requested || requested.has(change.path));
+    if (requested && new Set(included.map(({ path }) => path)).size !== requested.size) {
       return res.status(409).json({ error: "File selection is out of date. Refresh and retry." });
     }
-    const included = changes.filter((change) => !requested || requested.has(change.path));
     const treeDirty = included.length > 0;
     const untrackedFiles = included
-      .filter((change) => change.untracked)
+      .filter((change) => change.index === "?")
       .map((change) => change.path);
     if (untrackedFiles.length && req.body?.confirmUntracked !== true) {
       return res.status(409).json({
@@ -643,7 +602,7 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
       });
     }
     if (treeDirty) {
-      const finalStatus = await run("git status --porcelain=v1 -z -uall");
+      const finalStatus = await run(GIT_WORKSPACE_STATUS);
       if (finalStatus.exitCode !== 0 || finalStatus.stdout !== status.stdout) {
         return res.status(409).json({
           code: "workspace_changed",
@@ -694,7 +653,9 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
       `git push ${shellQuote(authedPushUrl)} HEAD:${shellQuote(destinationBranch)}`,
     );
     if (push.exitCode !== 0) {
-      const detail = (push.stderr || push.stdout || "git push failed").slice(0, 500);
+      const detail = redactToolOutput(push.stderr || push.stdout || "git push failed", [
+        token,
+      ]).slice(0, 500);
       if (/403|permission[^.]*denied|denied[^.]*permission/i.test(detail)) {
         return res.status(403).json({
           error: `GitHub denied the push: ${detail.slice(0, 200)} The stored GitHub token lacks repository push access — sign out and sign in with GitHub again to grant it, then retry.`,
@@ -731,7 +692,7 @@ router.post("/api/sessions/:id/commit", async (req, res) => {
       message,
     });
   } catch (error) {
-    console.error("Commit failed", error);
+    console.error("Commit failed", redactToolOutput(String(error), [token]));
     return res
       .status(503)
       .json({ error: "Commit failed: sandbox is unreachable. Reconnect and retry." });
@@ -745,10 +706,7 @@ router.get("/api/sessions/:id/publish-base", async (req, res) => {
   if (!repo || !token)
     return res.status(400).json({ error: "A GitHub repository and access token are required." });
   try {
-    const response = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`,
-      { headers: githubHeaders(token) },
-    );
+    const response = await githubRequest(githubRepoPath(repo), token);
     if (!response.ok) throw new Error("GitHub unavailable");
     const info = (await response.json()) as { default_branch?: string };
     if (!info.default_branch) throw new Error("No default branch");
@@ -810,7 +768,7 @@ router.post("/api/sessions/:id/pull-request", async (req, res) => {
   const body = req.body?.body;
   const rawBase = typeof req.body?.base === "string" ? req.body.base.trim() : "";
   const base = sanitizeBranch(rawBase);
-  if (!title || title.length > 250 || /[\r\n\x00-\x1f\x7f]/.test(title))
+  if (!title || title.length > 250 || ASCII_CONTROL_CHARACTERS.test(title))
     return res
       .status(400)
       .json({ error: "Enter a pull request title of at most 250 characters on one line." });
@@ -827,14 +785,13 @@ router.post("/api/sessions/:id/pull-request", async (req, res) => {
   const head = sanitizeBranch(owner.branch);
   if (!head) return res.status(400).json({ error: "A session branch is required." });
 
-  const url = `https://api.github.com/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/pulls`;
-  const headers = githubHeaders(token);
+  const path = `${githubRepoPath(repo)}/pulls`;
   try {
     if (base === head)
       return res.status(400).json({ error: "Target branch must differ from the session branch." });
-    const existingResponse = await fetch(
-      `${url}?state=open&head=${encodeURIComponent(`${repo.owner}:${head}`)}&base=${encodeURIComponent(base)}`,
-      { headers },
+    const existingResponse = await githubRequest(
+      `${path}?state=open&head=${encodeURIComponent(`${repo.owner}:${head}`)}&base=${encodeURIComponent(base)}`,
+      token,
     );
     if (existingResponse.ok) {
       const existing = (await existingResponse.json()) as Array<{
@@ -848,9 +805,9 @@ router.post("/api/sessions/:id/pull-request", async (req, res) => {
           existing: true,
         });
     }
-    const response = await fetch(url, {
+    const response = await githubRequest(path, token, {
       method: "POST",
-      headers: { ...headers, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title,
         head,
@@ -865,7 +822,7 @@ router.post("/api/sessions/:id/pull-request", async (req, res) => {
       message?: string;
     };
     if (!response.ok || !result.html_url)
-      return res.status(response.status || 502).json({
+      return res.status(response.ok ? 502 : response.status).json({
         error: result.message || "GitHub could not create the draft pull request.",
       });
     return res.status(201).json({ url: result.html_url, number: result.number, existing: false });

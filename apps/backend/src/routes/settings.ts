@@ -2,7 +2,7 @@ import { Router } from "express";
 import { prisma } from "../db/prisma.js";
 import { currentUser } from "../http.js";
 import { resolveChatModel } from "../config.js";
-import { githubHeaders, githubTokenForUser } from "../github.js";
+import { githubRequest, githubTokenForUser } from "../github.js";
 
 const router = Router();
 router.get("/api/settings", async (req, res) => {
@@ -66,7 +66,7 @@ router.get("/api/settings/github", async (req, res) => {
   const token = await githubTokenForUser(user.id);
   if (!token) return res.json({ status: "disconnected" });
   try {
-    const response = await fetch("https://api.github.com/user", { headers: githubHeaders(token) });
+    const response = await githubRequest("/user", token);
     return res.json({
       status: response.ok ? "connected" : response.status === 401 ? "disconnected" : "unknown",
     });

@@ -4,7 +4,7 @@ import { Router } from "express";
 import { prisma } from "../db/prisma.js";
 import { runInitialTurn, stopAgentTurn } from "../chat.js";
 import { LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
-import { githubHeaders, githubTokenForUser } from "../github.js";
+import { githubRepoPath, githubRequest, githubTokenForUser } from "../github.js";
 import {
   currentUser,
   HttpError,
@@ -15,8 +15,10 @@ import {
 import { workspaceLocked } from "../lifecycle.js";
 import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../sanitize.js";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../sandbox.js";
+import { redactToolOutput } from "../tool-output.js";
 
 const router = Router();
+const execFileAsync = promisify(execFile);
 
 router.get("/api/projects", async (req, res) => {
   const session = await currentUser(req);
@@ -53,7 +55,8 @@ router.put("/api/projects/:id", async (req, res) => {
     envVars?: Record<string, string>;
   };
   const data: Record<string, unknown> = {};
-  if (typeof setupScript === "string") data.setupScript = setupScript.slice(0, 2000);
+  if (typeof setupScript === "string")
+    data.setupScript = setupScript.slice(0, LIMITS.setupScriptChars);
   if (typeof devCommand === "string") data.devCommand = devCommand.slice(0, 500);
   if (typeof devPort === "number" && Number.isInteger(devPort) && devPort >= 1 && devPort <= 65535)
     data.devPort = devPort;
@@ -91,10 +94,10 @@ router.delete("/api/projects/:id", async (req, res) => {
 });
 
 router.get("/api/projects/:projectId/sessions", async (req, res) => {
-  const found = await ownedProject(req, routeParam(req, "projectId"));
+  const { project } = await ownedProject(req, routeParam(req, "projectId"));
   return res.json(
     await prisma.projectSession.findMany({
-      where: { projectId: found.project.id, archivedAt: null },
+      where: { projectId: project.id, archivedAt: null },
       omit: { toolLog: true, lastDiff: true },
       orderBy: { updatedAt: "desc" },
     }),
@@ -102,19 +105,15 @@ router.get("/api/projects/:projectId/sessions", async (req, res) => {
 });
 
 router.get("/api/projects/:projectId/branches", async (req, res) => {
-  const found = await ownedProject(req, routeParam(req, "projectId"));
-  const project = found.project;
-  const sessionUserId = found.user.id;
+  const { project, user } = await ownedProject(req, routeParam(req, "projectId"));
   const repo = project.repo?.trim() || "";
   if (!isRepoUrl(repo)) return res.json({ branches: [], defaultBranch: "" });
   try {
     const githubRepo = parseGitHubRepo(repo);
     if (githubRepo) {
-      const token = await githubTokenForUser(sessionUserId);
-      const headers = githubHeaders(token);
-
-      const apiRepo = `https://api.github.com/repos/${encodeURIComponent(githubRepo.owner)}/${encodeURIComponent(githubRepo.name)}`;
-      const repoResponse = await fetch(apiRepo, { headers });
+      const token = await githubTokenForUser(user.id);
+      const path = githubRepoPath(githubRepo);
+      const repoResponse = await githubRequest(path, token);
       if (!repoResponse.ok) {
         return res.status(repoResponse.status === 404 ? 404 : 502).json({
           error: `Could not fetch GitHub repository (${repoResponse.status})`,
@@ -126,9 +125,10 @@ router.get("/api/projects/:projectId/branches", async (req, res) => {
 
       const branches: string[] = [];
       for (let page = 1; ; page += 1) {
-        const branchResponse = await fetch(`${apiRepo}/branches?per_page=100&page=${page}`, {
-          headers,
-        });
+        const branchResponse = await githubRequest(
+          `${path}/branches?per_page=100&page=${page}`,
+          token,
+        );
         if (!branchResponse.ok) {
           return res.status(502).json({
             error: `Could not fetch GitHub branches (${branchResponse.status})`,
@@ -147,36 +147,19 @@ router.get("/api/projects/:projectId/branches", async (req, res) => {
       });
     }
 
-    const execFileAsync = promisify(execFile);
-    let extraHeader: string[] = [];
-    try {
-      const token = await githubTokenForUser(sessionUserId);
-      if (token && /^https:\/\/github\.com\//i.test(repo)) {
-        extraHeader = ["-c", `http.extraHeader=Authorization: Bearer ${token}`];
-      }
-    } catch {
-      // Fall back to unauthenticated ls-remote for public repos.
-    }
-    const lsRemote = (args: string[], timeout: number) =>
-      execFileAsync("git", [...extraHeader, ...args, "--", repo], { timeout });
-    let defaultBranch = "";
-    try {
-      const { stdout: symrefOut } = await lsRemote(["ls-remote", "--symref", "HEAD"], 8000);
-      const match = symrefOut.match(/ref:\s*refs\/heads\/([^\s]+)\s+HEAD/);
-      if (match) defaultBranch = match[1].trim();
-    } catch {
-      // symref may fail for some hosts — fall back to guessing
-    }
-    const { stdout } = await lsRemote(["ls-remote", "--heads"], 15000);
-    const branches = stdout
-      .split("\n")
-      .map((line) => line.split("\t")[1]?.replace("refs/heads/", "").trim())
-      .filter((b): b is string => Boolean(b));
+    const { stdout } = await execFileAsync(
+      "git",
+      ["ls-remote", "--symref", "--", repo, "HEAD", "refs/heads/*"],
+      { timeout: 15_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+    );
+    const defaultBranch = stdout.match(/^ref: refs\/heads\/(\S+)\tHEAD$/m)?.[1] ?? "";
+    const branches = stdout.split(/\r?\n/).flatMap((line) => {
+      const ref = line.split("\t")[1];
+      return ref?.startsWith("refs/heads/") ? [ref.slice("refs/heads/".length)] : [];
+    });
     return res.json({ branches, defaultBranch });
   } catch (error) {
-    const safe = String(error instanceof Error ? error.message : error)
-      .replace(/Bearer [^\s]+/g, "Bearer [redacted]")
-      .slice(0, 300);
+    const safe = redactToolOutput(String(error)).slice(0, 300);
     console.error("List branches failed", safe);
     return res.status(502).json({
       error: `Could not list repository branches: ${safe}`,
@@ -187,14 +170,15 @@ router.get("/api/projects/:projectId/branches", async (req, res) => {
 });
 
 router.get("/api/projects/:projectId/issues", async (req, res) => {
-  const found = await ownedProject(req, routeParam(req, "projectId"));
-  const githubRepo = parseGitHubRepo(found.project.repo || "");
+  const { project, user } = await ownedProject(req, routeParam(req, "projectId"));
+  const githubRepo = parseGitHubRepo(project.repo || "");
   if (!githubRepo) return res.json({ issues: [] });
 
-  const token = await githubTokenForUser(found.user.id);
-  const headers = githubHeaders(token);
-  const url = `https://api.github.com/repos/${encodeURIComponent(githubRepo.owner)}/${encodeURIComponent(githubRepo.name)}/issues?state=open&per_page=100`;
-  const response = await fetch(url, { headers });
+  const token = await githubTokenForUser(user.id);
+  const path = `${githubRepoPath(githubRepo)}/issues?state=open&per_page=100`;
+  const response = await githubRequest(path, token).catch(() => null);
+  if (!response)
+    return res.status(502).json({ error: "Could not fetch GitHub issues", issues: [] });
   if (!response.ok) {
     return res.status(response.status === 404 ? 404 : 502).json({
       error: `Could not fetch GitHub issues (${response.status})`,
@@ -218,9 +202,8 @@ router.get("/api/projects/:projectId/issues", async (req, res) => {
 
 // Provision the workspace and run the opening prompt in the background.
 router.post("/api/projects/:projectId/sessions", async (req, res) => {
-  const found = await ownedProject(req, routeParam(req, "projectId"));
-  const project = found.project;
-  const message = typeof req.body?.message === "string" ? req.body?.message.trim() : "";
+  const { project, user } = await ownedProject(req, routeParam(req, "projectId"));
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   if (!message) return res.status(400).json({ error: "A first message is required" });
   if (message.length > LIMITS.messageChars) {
     return res.status(413).json({
@@ -230,7 +213,7 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
   const branch = sanitizeBranch(req.body?.branch);
   if (!branch) return res.status(400).json({ error: "A source branch is required." });
   const settings = await prisma.user.findUnique({
-    where: { id: found.user.id },
+    where: { id: user.id },
     select: { defaultModel: true },
   });
 

@@ -9,15 +9,15 @@ import {
   type ToolSet,
 } from "ai";
 import { redactToolOutput, truncateOutput } from "./tool-output.js";
-import { isChatEmulated, LIMITS, TOOL_LOG_MAX_MESSAGES } from "./config.js";
+import { LIMITS, TOOL_LOG_MAX_MESSAGES, MODEL } from "./config.js";
 
 export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 
 // emulate.config.yaml selects each stage by the tools exposed to the model.
 const EMULATED_TOOL_STAGES = [
-  ["write_file", "update_plan"],
+  ["run_command", "update_plan"],
+  ["write_file"],
   [
-    "run_command",
     "list_files",
     "read_file",
     "read_files",
@@ -31,9 +31,6 @@ const EMULATED_TOOL_STAGES = [
 ];
 
 export function streamAgent<Tools extends ToolSet>(opts: {
-  modelId: string;
-  apiKey?: string;
-  baseURL?: string;
   workspacePath: string;
   repo: string | null;
   branch: string;
@@ -43,17 +40,10 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   skills?: SkillSelection[];
   abortSignal?: AbortSignal;
 }) {
-  const emulated = isChatEmulated();
-  const model = emulated
-    ? createOpenAI({
-        baseURL: process.env.EMULATE_AI_BASE_URL?.trim() || "http://127.0.0.1:4014/v1",
-        apiKey: "test",
-      }).chat(opts.modelId)
-    : createOpenRouter({ apiKey: opts.apiKey, baseURL: opts.baseURL })(opts.modelId);
   // A submitted questionnaire resumes with its tool result as the last message.
   const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
   return streamText({
-    model,
+    model: MODEL,
     system: buildSystemPrompt(
       opts.workspacePath,
       opts.repo,

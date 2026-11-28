@@ -14,8 +14,17 @@ import {
   trimToolLog,
   type SkillSelection,
 } from "./agent.js";
-import { isChatEmulated, LIMITS, resolveChatModel, WORKSPACE_PATH } from "./config.js";
-import { connectSandboxTools, SHARED_FILE_PREFIX, type SandboxToolset } from "./tools.js";
+import {
+  isChatEmulated,
+  LIMITS,
+  resolveChatModel,
+  WORKSPACE_PATH,
+} from "./config.js";
+import {
+  connectSandboxTools,
+  SHARED_FILE_PREFIX,
+  type SandboxToolset,
+} from "./tools.js";
 import {
   hasUnrestoredWorkspace,
   snapshotDiffAndIdle,
@@ -41,29 +50,43 @@ type ActiveTurn = {
 };
 export const activeTurns = new Map<string, ActiveTurn>();
 
-export function recordCommandActivity(sessionId: string, controller: AbortController) {
+export function recordCommandActivity(
+  sessionId: string,
+  controller: AbortController,
+) {
   return (activity: ToolActivity) => {
     if (activity.name !== "run_command") return;
     const turn = activeTurns.get(sessionId);
     if (turn?.controller !== controller) return;
     turn.commands.set(activity.id, activity);
-    if (turn.commands.size > 8) turn.commands.delete(turn.commands.keys().next().value!);
+    if (turn.commands.size > 8)
+      turn.commands.delete(turn.commands.keys().next().value!);
   };
 }
 
-export function claimAgentTurn(sessionId: string, kind: TurnKind): AbortController | null {
-  if (activeTurns.has(sessionId) || workspaceOperations.has(sessionId)) return null;
+export function claimAgentTurn(
+  sessionId: string,
+  kind: TurnKind,
+): AbortController | null {
+  if (activeTurns.has(sessionId) || workspaceOperations.has(sessionId))
+    return null;
   const controller = new AbortController();
   activeTurns.set(sessionId, { controller, kind, commands: new Map() });
   return controller;
 }
 
-export type AgentUsage = { inputTokens?: number; outputTokens?: number; totalTokens?: number };
+export type AgentUsage = {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+};
 
 export async function pipeAgentUIMessageStream(
   result: Parameters<typeof drainAgentStream>[0],
   res: Response,
-  onFinish: (turn: Awaited<ReturnType<typeof drainAgentStream>>) => Promise<void>,
+  onFinish: (
+    turn: Awaited<ReturnType<typeof drainAgentStream>>,
+  ) => Promise<void>,
   onPlan?: (tasksJson: string) => void,
   onError?: (error: unknown) => Promise<void>,
   secrets: string[] = [],
@@ -83,7 +106,11 @@ export async function pipeAgentUIMessageStream(
           secrets,
           (activity) => {
             onTool?.(activity);
-            writer.write({ type: "data-tool-activity", id: activity.id, data: activity });
+            writer.write({
+              type: "data-tool-activity",
+              id: activity.id,
+              data: activity,
+            });
           },
         );
         await onFinish(turn);
@@ -96,7 +123,8 @@ export async function pipeAgentUIMessageStream(
         turnSettled.resolve();
       }
     },
-    onError: (error) => (error instanceof Error ? error.message : "The agent run failed."),
+    onError: (error) =>
+      error instanceof Error ? error.message : "The agent run failed.",
   });
   try {
     await pipeUIMessageStreamToResponse({ response: res, stream });
@@ -115,11 +143,16 @@ function questionPayload(input: unknown, toolCallId?: string): string {
       question = rec.question.slice(0, 500);
     if (Array.isArray(rec.options))
       options = rec.options
-        .filter((o): o is string => typeof o === "string" && o.trim().length > 0)
+        .filter(
+          (o): o is string => typeof o === "string" && o.trim().length > 0,
+        )
         .slice(0, 6)
         .map((o) => o.slice(0, 200));
   }
-  return JSON.stringify({ question, options, toolCallId }).replace(/'/g, "&#39;");
+  return JSON.stringify({ question, options, toolCallId }).replace(
+    /'/g,
+    "&#39;",
+  );
 }
 
 function planPayload(input: unknown): string {
@@ -128,10 +161,15 @@ function planPayload(input: unknown): string {
     const rec = input as Record<string, unknown>;
     if (Array.isArray(rec.tasks)) {
       tasks = rec.tasks
-        .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
+        .filter(
+          (t): t is Record<string, unknown> => !!t && typeof t === "object",
+        )
         .map((t) => ({
           title: typeof t.title === "string" ? t.title.slice(0, 200) : "",
-          status: t.status === "done" || t.status === "in_progress" ? String(t.status) : "pending",
+          status:
+            t.status === "done" || t.status === "in_progress"
+              ? String(t.status)
+              : "pending",
         }))
         .filter((t) => t.title)
         .slice(0, 12);
@@ -149,7 +187,10 @@ function escapeMarkerAttribute(value: string): string {
 }
 
 function toolArgument(name: string, input: unknown, secrets: string[]): string {
-  const record = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const record =
+    input && typeof input === "object"
+      ? (input as Record<string, unknown>)
+      : {};
   const preferredKey: Record<string, string> = {
     list_files: "path",
     read_file: "path",
@@ -163,15 +204,25 @@ function toolArgument(name: string, input: unknown, secrets: string[]): string {
   };
   const batchPaths = Array.isArray(record.files)
     ? record.files.flatMap((file: unknown) =>
-        file && typeof file === "object" && "path" in file && typeof file.path === "string"
+        file &&
+        typeof file === "object" &&
+        "path" in file &&
+        typeof file.path === "string"
           ? [file.path]
           : [],
       )
     : [];
-  const preferred = name === "read_files" ? batchPaths.join(", ") : record[preferredKey[name]];
-  const fallback = Object.values(record).find((value) => typeof value === "string");
+  const preferred =
+    name === "read_files" ? batchPaths.join(", ") : record[preferredKey[name]];
+  const fallback = Object.values(record).find(
+    (value) => typeof value === "string",
+  );
   const value =
-    typeof preferred === "string" ? preferred : typeof fallback === "string" ? fallback : "";
+    typeof preferred === "string"
+      ? preferred
+      : typeof fallback === "string"
+        ? fallback
+        : "";
   const compact = redactToolOutput(value, secrets).replace(/\s+/g, " ").trim();
   return compact.length > 180 ? `${compact.slice(0, 177)}…` : compact;
 }
@@ -184,7 +235,8 @@ export function toolCallMarker(
 ): string {
   if (name === "ask_user")
     return `\n\n<div data-question='${questionPayload(input, toolCallId)}'>\n\n`;
-  if (name === "update_plan") return `\n\n<div data-plan='${planPayload(input)}'>\n\n`;
+  if (name === "update_plan")
+    return `\n\n<div data-plan='${planPayload(input)}'>\n\n`;
   if (name === "share_file") return "";
   return activityMarker(name, toolArgument(name, input, secrets));
 }
@@ -221,8 +273,14 @@ function toolDetailsMarker(details: { failed: boolean; output: string }) {
   return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
 }
 
-function toolDetails(name: string, partType: string, output: unknown, secrets: string[]) {
-  if (partType === "tool-error") return { failed: true, output: "Tool invocation failed." };
+function toolDetails(
+  name: string,
+  partType: string,
+  output: unknown,
+  secrets: string[],
+) {
+  if (partType === "tool-error")
+    return { failed: true, output: "Tool invocation failed." };
   const raw =
     typeof output === "string"
       ? output
@@ -235,13 +293,16 @@ function toolDetails(name: string, partType: string, output: unknown, secrets: s
     Number(raw.match(/^exit=(-?\d+)/)?.[1]) !== 0;
   return {
     failed,
-    output: truncateOutput(redactToolOutput(raw, secrets), LIMITS.toolStdoutChars) || "No output.",
+    output:
+      truncateOutput(redactToolOutput(raw, secrets), LIMITS.toolStdoutChars) ||
+      "No output.",
   };
 }
 
 function suggestionsMarker(output: unknown, secrets: string[] = []): string {
   try {
-    const value: unknown = typeof output === "string" ? JSON.parse(output) : output;
+    const value: unknown =
+      typeof output === "string" ? JSON.parse(output) : output;
     if (
       !value ||
       typeof value !== "object" ||
@@ -301,7 +362,12 @@ export async function drainAgentStream(
       write(p.text);
     } else if (p.type === "tool-call") {
       const name = p.toolName;
-      if (onTool && name !== "ask_user" && name !== "update_plan" && name !== "share_file") {
+      if (
+        onTool &&
+        name !== "ask_user" &&
+        name !== "update_plan" &&
+        name !== "share_file"
+      ) {
         const activity: ToolActivity = {
           id: crypto.randomUUID(),
           name,
@@ -311,7 +377,10 @@ export async function drainAgentStream(
         // Keep each saved result beside its call even when tools finish out of order.
         calls.set(p.toolCallId, { index: text.length, activity });
         text.push(activityMarker(name, activity.argument));
-        sink(activityMarker(name, activity.argument, activity.id) + "</details>\n\n");
+        sink(
+          activityMarker(name, activity.argument, activity.id) +
+            "</details>\n\n",
+        );
         onTool(activity);
         continue;
       }
@@ -372,7 +441,11 @@ export async function drainAgentStream(
         visibleText += marker;
         write(marker);
       }
-      if (name === "update_plan" && typeof output === "string" && output.startsWith("__PLAN__")) {
+      if (
+        name === "update_plan" &&
+        typeof output === "string" &&
+        output.startsWith("__PLAN__")
+      ) {
         try {
           onPlan?.(output.slice("__PLAN__".length));
         } catch {
@@ -407,16 +480,22 @@ async function persistTurnExtras(
     if (planJson) {
       try {
         const parsed = JSON.parse(planJson) as unknown;
-        if (Array.isArray(parsed)) data.plan = JSON.stringify(parsed).slice(0, 5000);
+        if (Array.isArray(parsed))
+          data.plan = JSON.stringify(parsed).slice(0, 5000);
       } catch {
         // Ignore malformed plan JSON.
       }
     }
-    if (usage && (usage.inputTokens || usage.outputTokens || usage.totalTokens)) {
+    if (
+      usage &&
+      (usage.inputTokens || usage.outputTokens || usage.totalTokens)
+    ) {
       data.usage = JSON.stringify({
         inputTokens: usage.inputTokens ?? 0,
         outputTokens: usage.outputTokens ?? 0,
-        totalTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+        totalTokens:
+          usage.totalTokens ??
+          (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
         at: new Date().toISOString(),
       }).slice(0, 500);
     }
@@ -437,10 +516,18 @@ export type TurnPersistence = {
   secrets?: string[];
 };
 
-export async function persistFinishedTurn(sessionId: string, turn: TurnPersistence): Promise<void> {
-  const content = turn.replyText.trim() ? turn.replyText.slice(0, LIMITS.replyChars) : "";
-  if (!content) throw new Error("The agent finished without an assistant response.");
-  await prisma.message.create({ data: { sessionId, role: "assistant", content } });
+export async function persistFinishedTurn(
+  sessionId: string,
+  turn: TurnPersistence,
+): Promise<void> {
+  const content = turn.replyText.trim()
+    ? turn.replyText.slice(0, LIMITS.replyChars)
+    : "";
+  if (!content)
+    throw new Error("The agent finished without an assistant response.");
+  await prisma.message.create({
+    data: { sessionId, role: "assistant", content },
+  });
   try {
     await saveToolLog(
       sessionId,
@@ -473,7 +560,7 @@ export function startAgentTurn(
   if (activeTurns.get(sessionId)?.controller !== controller) {
     throw new Error("The agent turn is not reserved for this session.");
   }
-  const result = streamAgent({ ...opts, abortSignal: controller.signal });
+
   return { result, controller };
 }
 
@@ -487,8 +574,12 @@ export function stopAgentTurn(sessionId: string): boolean {
   return true;
 }
 
-export function releaseAgentTurn(sessionId: string, controller: AbortController): void {
-  if (activeTurns.get(sessionId)?.controller === controller) activeTurns.delete(sessionId);
+export function releaseAgentTurn(
+  sessionId: string,
+  controller: AbortController,
+): void {
+  if (activeTurns.get(sessionId)?.controller === controller)
+    activeTurns.delete(sessionId);
 }
 
 // Run the opening prompt after provisioning, before a chat stream connects.
@@ -500,7 +591,11 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       where: { id: sessionId },
       include: {
         project: true,
-        messages: { where: { role: "assistant" }, select: { id: true }, take: 1 },
+        messages: {
+          where: { role: "assistant" },
+          select: { id: true },
+          take: 1,
+        },
       },
     });
     if (!session || session.sandboxStatus !== "ready") return;
@@ -515,20 +610,27 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
         data: {
           model: modelId,
           status: "failed",
-          lastError: "The agent could not start because OPENROUTER_API_KEY is not configured.",
+          lastError:
+            "The agent could not start because OPENROUTER_API_KEY is not configured.",
         },
       });
       return;
     }
     if (!session.model) {
-      await prisma.projectSession.update({ where: { id: sessionId }, data: { model: modelId } });
+      await prisma.projectSession.update({
+        where: { id: sessionId },
+        data: { model: modelId },
+      });
     }
 
     const modelHistory = await loadToolLog(sessionId);
     if (!modelHistory.some((m) => m.role === "user")) {
       await prisma.projectSession.update({
         where: { id: sessionId },
-        data: { status: "failed", lastError: "The opening prompt is missing; start a new task." },
+        data: {
+          status: "failed",
+          lastError: "The opening prompt is missing; start a new task.",
+        },
       });
       return;
     }
@@ -548,7 +650,8 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
         data: {
           status: "failed",
           sandboxStatus: "error",
-          lastError: "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.",
+          lastError:
+            "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.",
         },
       });
       return;
@@ -559,7 +662,9 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       where: { id: sessionId },
       data: {
         status: "running",
-        lastError: hasUnrestoredWorkspace(session.lastError) ? session.lastError : null,
+        lastError: hasUnrestoredWorkspace(session.lastError)
+          ? session.lastError
+          : null,
       },
     });
 
@@ -588,7 +693,9 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       recordCommandActivity(sessionId, controller),
     );
     if (!visibleText.trim()) {
-      throw new Error("The agent finished without an assistant response. Retry the task.");
+      throw new Error(
+        "The agent finished without an assistant response. Retry the task.",
+      );
     }
     await persistFinishedTurn(sessionId, {
       replyText: text,
@@ -611,7 +718,8 @@ export async function failAgentTurn(
   signal?: AbortSignal,
   previousError: string | null = null,
 ): Promise<string> {
-  const stopped = signal?.aborted || (error instanceof Error && error.name === "AbortError");
+  const stopped =
+    signal?.aborted || (error instanceof Error && error.name === "AbortError");
   if (!stopped) console.error("Agent turn failed", error);
   const message = stopped
     ? "The agent run was stopped."

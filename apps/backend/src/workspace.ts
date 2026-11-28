@@ -4,6 +4,23 @@ import { DIFF_MAX_BYTES, MAX_UNTRACKED_FILES, WORKSPACE_PATH } from "./config.js
 import { runSandbox } from "./sandbox-command.js";
 import { shellQuote } from "./sanitize.js";
 
+export const GIT_WORKSPACE_STATUS = "git status --porcelain=v1 -z -uall";
+
+export function parseWorkspaceStatus(stdout: string) {
+  const entries = stdout.split("\0");
+  const changes: { path: string; oldPath?: string; index: string; worktree: string }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const index = entry[0];
+    const worktree = entry[1];
+    const path = entry.slice(3);
+    const oldPath = /[RC]/.test(index + worktree) ? entries[++i] : undefined;
+    changes.push({ path, oldPath, index, worktree });
+  }
+  return changes;
+}
+
 export const FRESH_CLONE_WARNING =
   "Fresh sandbox created; the previous workspace was not restored. Review the saved patch before continuing.";
 

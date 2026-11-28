@@ -1,0 +1,1 @@
+[ ] we will only add the latest message in the session if the message is completed ie the agent has stopped , if the agent is not stoped only write to a kv storage for showing the user the latest message from agent is part /grill-me if you want

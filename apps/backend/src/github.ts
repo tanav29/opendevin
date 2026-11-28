@@ -2,19 +2,61 @@ import { prisma } from "./db/prisma.js";
 
 const GITHUB_API = "https://api.github.com";
 
-export function githubHeaders(token: string | null): Record<string, string> {
-  const headers: Record<string, string> = {
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "User-Agent": "opendevin",
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
+export async function githubRequest(
+  path: string,
+  token: string | null,
+  init?: Omit<RequestInit, "signal">,
+) {
+  const url = new URL(path, GITHUB_API);
+  if (url.origin !== GITHUB_API) throw new Error("Unexpected GitHub API origin");
+  const headers = new Headers(init?.headers);
+  headers.set("Accept", "application/vnd.github+json");
+  headers.set("X-GitHub-Api-Version", "2022-11-28");
+  headers.set("User-Agent", "opendevin");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return fetch(url.href, { ...init, headers, signal: AbortSignal.timeout(10_000) });
+}
+
+export function githubRepoPath({ owner, name }: { owner: string; name: string }): string {
+  return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
 
 export async function githubTokenForUser(userId: string): Promise<string | null> {
-  const account = await prisma.account.findFirst({ where: { userId, providerId: "github" } });
+  const account = await prisma.account.findFirst({
+    where: { userId, providerId: "github" },
+    select: { accessToken: true },
+  });
   return account?.accessToken || null;
+}
+
+export async function listBranchPullRequests(
+  repo: { owner: string; name: string },
+  branch: string,
+  token: string,
+) {
+  let next = `${githubRepoPath(repo)}/pulls?state=all&head=${encodeURIComponent(`${repo.owner}:${branch}`)}&per_page=100`;
+  const pulls: { number: number; title: string; url: string; state: string }[] = [];
+  while (next) {
+    const response = await githubRequest(next, token);
+    if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+    const page = (await response.json()) as {
+      number: number;
+      title: string;
+      html_url: string;
+      merged_at: string | null;
+      state: string;
+    }[];
+    pulls.push(
+      ...page.map((pr) => ({
+        number: pr.number,
+        title: pr.title,
+        url: pr.html_url,
+        state: pr.merged_at ? "merged" : pr.state,
+      })),
+    );
+    next = response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] || "";
+  }
+  return pulls;
 }
 
 // Resolve the GitHub user behind an OAuth token so git commits are authored
@@ -24,8 +66,7 @@ export async function githubIdentityForToken(
   token: string,
 ): Promise<{ name: string | null; email: string | null; login: string | null } | null> {
   try {
-    const headers = githubHeaders(token);
-    const res = await fetch(`${GITHUB_API}/user`, { headers });
+    const res = await githubRequest("/user", token);
     if (!res.ok) return null;
     const user = (await res.json()) as {
       login?: string;
@@ -37,7 +78,7 @@ export async function githubIdentityForToken(
     let email = user.email || null;
     if (!email) {
       try {
-        const emailsRes = await fetch(`${GITHUB_API}/user/emails`, { headers });
+        const emailsRes = await githubRequest("/user/emails", token);
         if (emailsRes.ok) {
           const emails = (await emailsRes.json()) as Array<{
             email?: string;
@@ -82,17 +123,12 @@ export type GitHubRepoEntry = {
 };
 
 export async function listUserRepos(token: string): Promise<GitHubRepoEntry[]> {
-  const res = await fetch(
-    `${GITHUB_API}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
-    { headers: githubHeaders(token) },
+  const res = await githubRequest(
+    "/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
+    token,
   );
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    const error = new Error(`GitHub error ${res.status}: ${text.slice(0, 400)}`) as Error & {
-      status?: number;
-    };
-    error.status = res.status;
-    throw error;
+    throw Object.assign(new Error(`GitHub error ${res.status}`), { status: res.status });
   }
   const data = (await res.json()) as Array<{
     id: number;
@@ -133,7 +169,7 @@ export async function fetchGitHubProfile(token: string): Promise<{
   profileUrl: string | null;
 } | null> {
   try {
-    const res = await fetch(`${GITHUB_API}/user`, { headers: githubHeaders(token) });
+    const res = await githubRequest("/user", token);
     if (!res.ok) return null;
     const d = (await res.json()) as { login?: string; avatar_url?: string; html_url?: string };
     return {

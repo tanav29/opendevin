@@ -24,16 +24,8 @@ router.get("/api/github/repos", async (req, res) => {
 
 router.get("/api/me", async (req, res) => {
   const session = await currentUser(req);
-  let github: { login: string | null; avatarUrl: string | null; profileUrl: string | null } = {
-    login: null,
-    avatarUrl: null,
-    profileUrl: null,
-  };
   const token = await githubTokenForUser(session.user.id);
-  if (token) {
-    const profile = await fetchGitHubProfile(token);
-    if (profile) github = profile;
-  }
+  const github = token ? await fetchGitHubProfile(token) : null;
   return res.json({
     user: {
       id: session.user.id,
@@ -41,7 +33,7 @@ router.get("/api/me", async (req, res) => {
       email: session.user.email,
       image: session.user.image ?? null,
     },
-    github,
+    github: github ?? { login: null, avatarUrl: null, profileUrl: null },
   });
 });
 
