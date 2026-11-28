@@ -110,7 +110,38 @@ function mockReply(prompt: string) {
       : "";
   const question =
     lower.includes("choose") || lower.includes("direction")
-      ? `<div data-question='{"question":"Which direction should I explore first?","options":["Keep the current layout","Make the controls more compact","Give the workspace more room"]}'>\n</div>\n\n`
+      ? `<div data-question='${JSON.stringify({
+          items: [
+            {
+              name: "direction",
+              prompt: "Which direction should I explore first?",
+              required: true,
+              choices: [
+                { value: "current", label: "Keep the current layout" },
+                { value: "compact", label: "Make the controls more compact" },
+                { value: "wide", label: "Give the workspace more room" },
+              ],
+              input: { label: "Another direction" },
+            },
+            {
+              name: "priorities",
+              prompt: "What should I prioritize?",
+              required: false,
+              multiple: true,
+              choices: [
+                { value: "keyboard", label: "Keyboard navigation" },
+                { value: "mobile", label: "Small screens" },
+              ],
+            },
+            {
+              name: "notes",
+              prompt: "Is there anything else I should know?",
+              required: false,
+              choices: [],
+              input: { label: "Additional notes" },
+            },
+          ],
+        })}'>\n</div>\n\n`
       : "";
   if (question)
     return `I need your direction before continuing.\n\n${activity}\n\n${plan}${question}`;
@@ -211,7 +242,7 @@ export default function SessionChatPreview({
       resetAttachments();
     }
     const assistantId = nextId.current++;
-    const response = mockReply(fullPrompt);
+    const response = questionAnswer ? "Thanks. I’ll use your answers to continue." : mockReply(fullPrompt);
     const chunks = streamChunks(response);
     const token = ++streamToken.current;
     setMessages((current) => [

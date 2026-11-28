@@ -8,6 +8,8 @@ import { runSandbox } from "../lib/lib.ts";
 import { redactToolOutput, truncateOutput } from "./tool-output.ts";
 import { webSearch } from "@exalabs/ai-sdk";
 
+import { questionnaireSchema } from "./questionnaire.ts";
+
 export type SandboxToolset = ReturnType<typeof sandboxTools>;
 
 // Tool results prefixed with this sentinel become a download card in the chat
@@ -28,9 +30,10 @@ export async function connectSandboxTools(
     const sandbox = await Sandbox.connect(sandboxId);
     let projectInstructions = "";
     try {
-      const contents = await sandbox.files.read(`${WORKSPACE_PATH}/AGENTS.md`);
-      projectInstructions =
-        typeof contents === "string" ? contents.slice(0, 20_000) : "";
+      const agentsmd = await sandbox.files.read(`${WORKSPACE_PATH}/AGENTS.md`);
+      const claudemd = await sandbox.files.read(`${WORKSPACE_PATH}/CLAUDE.md`);
+
+      projectInstructions = agentsmd + claudemd;
     } catch {
       // Repositories without a root AGENTS.md use the default agent instructions.
     }
@@ -44,22 +47,6 @@ export async function connectSandboxTools(
   }
 }
 
-export const planSchema = z.object({
-  title: z.string().trim().min(1).max(200),
-  description: z.string().trim().min(1).max(500).optional(),
-  steps: z
-    .array(
-      z.object({
-        title: z.string().trim().min(1).max(200),
-        status: z.enum(["pending", "running", "done"]),
-      }),
-    )
-    .min(1)
-    .max(12),
-});
-
-export type AgentPlan = z.infer<typeof planSchema>;
-
 export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
   const cwd = WORKSPACE_PATH;
   const workspace = {
@@ -71,18 +58,10 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
   };
 
   return {
-    // have to improve it as so that it use more comprehensive way like what shadcn https://ui.shadcn.com/docs/components/base/questionnaire
-    questionaire: tool({
+    ask_user: tool({
       description:
-        "Ask a blocking clarification in a questionnaire with 2-6 options and a custom answer field. Wait for submission; the answer will be returned as this tool's result. Make reasonable assumptions for routine choices.",
-      inputSchema: z.object({
-        question: z.string().describe("The clarifying question"),
-        options: z
-          .array(z.string())
-          .min(2)
-          .max(6)
-          .describe("2-6 short answer options"),
-      }),
+        "Ask one questionnaire of blocking clarifications. Items can have single or multiple choices, a freeform input, or both. Use stable choice values and unique question names. The result contains answers keyed by name, each an array of choice values or typed text. An empty array means skipped. Make reasonable assumptions for routine choices.",
+      inputSchema: questionnaireSchema,
       execute: async () =>
         "Questionnaire shown. Waiting for the user to submit an answer.",
     }),
@@ -118,7 +97,19 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
     updatePlan: tool({
       description:
         "Publish the full plan before starting multi-step work. Resend the same title and all steps when their status changes. Skip for simple tasks.",
-      inputSchema: planSchema,
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(200),
+        description: z.string().trim().min(1).max(500).optional(),
+        steps: z
+          .array(
+            z.object({
+              title: z.string().trim().min(1).max(200),
+              status: z.enum(["pending", "running", "done"]),
+            }),
+          )
+          .min(1)
+          .max(12),
+      }),
       execute: async (plan) => plan,
     }),
 
@@ -131,7 +122,9 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         const rel = sanitizeRel(path);
         if (rel === null) return "Invalid path.";
         const target = shellQuote(rel || ".");
-        const { exitCode, stdout, stderr } = await workspace.run(`ls -- ${target}`);
+        const { exitCode, stdout, stderr } = await workspace.run(
+          `ls -- ${target}`,
+        );
         const output = redactToolOutput(
           stripVTControlCharacters(exitCode === 0 ? stdout : stderr),
           secrets,
@@ -144,18 +137,35 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
     runCommand: tool({
       description: "Run a shell command",
       inputSchema: z.object({
-        command: z.string().describe("Shell command, e.g. 'ls -la && cat package.json'"),
+        command: z
+          .string()
+          .describe("Shell command, e.g. 'ls -la && cat package.json'"),
         timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
-        max_output_chars: z.number().int().min(500).max(LIMITS.toolStdoutChars).default(6000),
+        max_output_chars: z
+          .number()
+          .int()
+          .min(500)
+          .max(LIMITS.toolStdoutChars)
+          .default(6000),
       }),
       execute: async ({ command, timeoutMs, max_output_chars }) => {
         const result = await workspace.run(command, timeoutMs);
-        const stdout = redactToolOutput(stripVTControlCharacters(result.stdout), secrets);
-        const stderr = redactToolOutput(stripVTControlCharacters(result.stderr), secrets);
+        const stdout = redactToolOutput(
+          stripVTControlCharacters(result.stdout),
+          secrets,
+        );
+        const stderr = redactToolOutput(
+          stripVTControlCharacters(result.stderr),
+          secrets,
+        );
         return (
           `exit=${result.exitCode}` +
-          (stdout ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}` : "") +
-          (stderr ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}` : "")
+          (stdout
+            ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}`
+            : "") +
+          (stderr
+            ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}`
+            : "")
         );
       },
     }),

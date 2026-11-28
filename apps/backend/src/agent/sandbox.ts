@@ -42,11 +42,16 @@ export async function cloneRepo(
     );
   const authedUrl =
     token && isGitHub
-      ? url.replace(/^https:\/\/github\.com\//i, `https://oauth2:${token}@github.com/`)
+      ? url.replace(
+          /^https:\/\/github\.com\//i,
+          `https://oauth2:${token}@github.com/`,
+        )
       : null;
 
   async function tryClone(targetUrl: string, targetBranch: string) {
-    const branchArg = targetBranch ? ` --branch ${shellQuote(targetBranch)}` : "";
+    const branchArg = targetBranch
+      ? ` --branch ${shellQuote(targetBranch)}`
+      : "";
     return runSandbox(
       sandbox,
       `git clone --depth 1${branchArg} ${shellQuote(targetUrl)} ${shellQuote(WORKSPACE_PATH)}`,
@@ -57,7 +62,9 @@ export async function cloneRepo(
 
   async function scrubOrigin() {
     await sandbox.commands
-      .run(`git -C ${shellQuote(WORKSPACE_PATH)} remote set-url origin ${shellQuote(url)}`)
+      .run(
+        `git -C ${shellQuote(WORKSPACE_PATH)} remote set-url origin ${shellQuote(url)}`,
+      )
       .catch(() => undefined);
   }
 
@@ -87,21 +94,30 @@ export async function cloneRepo(
         cwd,
       ).catch(() => ({ exitCode: 128, stdout: "", stderr: "" }));
       if (fetchOut.exitCode === 0) {
-        const co = await runSandbox(sandbox, `git checkout ${shellQuote(branch)}`, cwd).catch(
-          () => ({ exitCode: 128, stdout: "", stderr: "" }),
-        );
+        const co = await runSandbox(
+          sandbox,
+          `git checkout ${shellQuote(branch)}`,
+          cwd,
+        ).catch(() => ({ exitCode: 128, stdout: "", stderr: "" }));
         if (co.exitCode === 0) return true;
       }
-      const create = await runSandbox(sandbox, `git checkout -B ${shellQuote(branch)}`, cwd).catch(
-        () => ({ exitCode: 128, stdout: "", stderr: "" }),
-      );
+      const create = await runSandbox(
+        sandbox,
+        `git checkout -B ${shellQuote(branch)}`,
+        cwd,
+      ).catch(() => ({ exitCode: 128, stdout: "", stderr: "" }));
       if (create.exitCode === 0) return false;
     }
   }
   if (result.exitCode !== 0) {
-    const raw = (result.stderr || result.stdout || "git clone failed").slice(0, 2000);
+    const raw = (result.stderr || result.stdout || "git clone failed").slice(
+      0,
+      2000,
+    );
     const hint =
-      !token && isGitHub ? " The repository may be private — sign in with GitHub and retry." : "";
+      !token && isGitHub
+        ? " The repository may be private — sign in with GitHub and retry."
+        : "";
     throw new Error(`${raw}${hint}`);
   }
   throw new Error("Repository checkout failed.");
@@ -146,7 +162,8 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
     include: { project: true },
   });
   if (!existing) return false;
-  if (!canTransition("provisioning", existing.sandboxStatus, "creating")) return false;
+  if (!canTransition("provisioning", existing.sandboxStatus, "creating"))
+    return false;
 
   await prisma.projectSession.update({
     where: { id: sessionId },
@@ -186,7 +203,11 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
           existing.branch || "",
           token,
         );
-        if (existing.baseBranch && existing.baseBranch === existing.branch && !selectedExists) {
+        if (
+          existing.baseBranch &&
+          existing.baseBranch === existing.branch &&
+          !selectedExists
+        ) {
           await prisma.projectSession.update({
             where: { id: sessionId },
             data: { baseBranch: null },
@@ -200,7 +221,10 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
             sandboxId: "",
             sandboxStatus: "error",
             status: "failed",
-            lastError: error instanceof Error ? error.message : "Repository clone failed",
+            lastError:
+              error instanceof Error
+                ? error.message
+                : "Repository clone failed",
           },
         });
         return false;
@@ -219,8 +243,12 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
 
     // Project setup script (env install, e.g. `pnpm install`). Runs once after
     // clone so preview/dev and agent tools work without manual terminal steps.
-    const setup = (existing.project as { setupScript?: string }).setupScript?.trim();
-    const envs = projectEnvVars((existing.project as { envVars?: string }).envVars);
+    const setup = (
+      existing.project as { setupScript?: string }
+    ).setupScript?.trim();
+    const envs = projectEnvVars(
+      (existing.project as { envVars?: string }).envVars,
+    );
     if (setup) {
       try {
         const out = await runSandbox(
@@ -271,7 +299,12 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
     }
     await prisma.projectSession.update({
       where: { id: sessionId },
-      data: { sandboxStatus: "ready", status: "queued", lastError: null, diffBaseCommit },
+      data: {
+        sandboxStatus: "ready",
+        status: "queued",
+        lastError: null,
+        diffBaseCommit,
+      },
     });
     return true;
   } catch (error) {
@@ -280,14 +313,17 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
       data: {
         sandboxStatus: "error",
         status: "failed",
-        lastError: error instanceof Error ? error.message : "Sandbox creation failed",
+        lastError:
+          error instanceof Error ? error.message : "Sandbox creation failed",
       },
     });
     return false;
   }
 }
 
-export async function checkSandboxAvailable(sandboxId: string): Promise<boolean> {
+export async function checkSandboxAvailable(
+  sandboxId: string,
+): Promise<boolean> {
   if (!sandboxId) return false;
   try {
     const sandbox = await Sandbox.connect(sandboxId);
@@ -313,7 +349,8 @@ export async function probePort(
     timeoutMs,
   ).catch(() => ({ exitCode: 1, stdout: "", stderr: "" }));
   const code = Number((out.stdout || "").trim().slice(-3));
-  if (Number.isInteger(code) && code > 0) return { listening: true, httpCode: code };
+  if (Number.isInteger(code) && code > 0)
+    return { listening: true, httpCode: code };
   return { listening: false, httpCode: 0 };
 }
 

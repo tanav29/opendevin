@@ -28,6 +28,7 @@ import {
   withContinuityWarning,
 } from "../lib/workspace.ts";
 import { redactToolOutput, truncateOutput } from "./tool-output.ts";
+import { questionnaireMarkerJson, questionnaireSchema } from "./questionnaire.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import type { TurnKind } from "../lib/lifecycle.ts";
 import { workspaceOperations } from "../lib/lifecycle.ts";
@@ -128,27 +129,6 @@ export async function pipeAgentUIMessageStream(
   }
 }
 
-function questionPayload(input: unknown, toolCallId?: string): string {
-  let question = "Question";
-  let options: string[] = [];
-  if (input && typeof input === "object") {
-    const rec = input as Record<string, unknown>;
-    if (typeof rec.question === "string" && rec.question.trim())
-      question = rec.question.slice(0, 500);
-    if (Array.isArray(rec.options))
-      options = rec.options
-        .filter(
-          (o): o is string => typeof o === "string" && o.trim().length > 0,
-        )
-        .slice(0, 6)
-        .map((o) => o.slice(0, 200));
-  }
-  return JSON.stringify({ question, options, toolCallId }).replace(
-    /'/g,
-    "&#39;",
-  );
-}
-
 function escapeMarkerAttribute(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -204,8 +184,12 @@ export function toolCallMarker(
   toolCallId?: string,
   secrets: string[] = [],
 ): string {
-  if (name === "ask_user")
-    return `\n\n<div data-question='${questionPayload(input, toolCallId)}'>\n\n`;
+  if (name === "ask_user") {
+    const parsed = questionnaireSchema.safeParse(input);
+    return parsed.success
+      ? `\n\n<div data-question='${questionnaireMarkerJson({ ...parsed.data, toolCallId })}'>\n\n`
+      : "";
+  }
   if (name === "share_file") return "";
   return activityMarker(name, toolArgument(name, input, secrets));
 }
@@ -352,7 +336,7 @@ export async function drainAgentStream(
       }
       if (name !== "share_file") {
         let marker = toolCallMarker(name, p.input, p.toolCallId, secrets);
-        if (name === "ask_user") {
+        if (name === "ask_user" && marker) {
           if (onTool) marker += "</div>\n\n";
           visibleText += marker;
         }

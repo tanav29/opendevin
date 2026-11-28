@@ -137,6 +137,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
           error: "This questionnaire is no longer waiting for an answer.",
         });
       }
+      if (!answered.modelHistory) return res.status(400).json({ error: answered.error });
       modelHistory = answered.modelHistory;
       await prisma.$transaction([
         prisma.message.update({

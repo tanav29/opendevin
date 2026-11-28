@@ -92,8 +92,26 @@ ai:
         - type: tool_call
           name: ask_user
           arguments:
-            question: "Which report format should the sample use?"
-            options: ["Markdown", "Plain text"]
+            items:
+              - name: format
+                prompt: "Which report format should the sample use?"
+                required: true
+                choices:
+                  - { value: markdown, label: Markdown, description: "Include headings and lists." }
+                  - { value: text, label: Plain text }
+                input: { label: "Another format" }
+              - name: sections
+                prompt: "Which sections should the report include?"
+                required: false
+                multiple: true
+                choices:
+                  - { value: summary, label: Summary }
+                  - { value: checks, label: Checks }
+              - name: notes
+                prompt: "Any other instructions for the report?"
+                required: false
+                choices: []
+                input: { label: "Additional instructions" }
 
     - id: chat-plan
       match: { stream: true, tool: updatePlan, hasToolResult: true }
