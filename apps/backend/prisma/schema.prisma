@@ -97,13 +97,15 @@ model ProjectSession {
   lastDiff      String?  @default("")
   lastDiffAt    DateTime?
   lastDiffTruncated Boolean?
+  lastDiffFromReplacedSandbox Boolean @default(false)
   toolLog       String?  @default("[]")
   archivedAt    DateTime?
   projectId     String
   project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   messages      Message[]
-  checkpoints   WorkspaceCheckpoint[]
-  checkpointError String?
+  /// Legacy checkpoint storage retained for existing databases.
+  checkpoints   WorkspaceCheckpoint[] @ignore
+  checkpointError String? @ignore
   workspaceOperation String?
   workspaceOperationAt DateTime?
   createdAt     DateTime @default(now())
@@ -125,6 +127,7 @@ model WorkspaceCheckpoint {
   createdAt    DateTime @default(now())
 
   @@index([sessionId, createdAt])
+  @@ignore
 }
 
 model Message {

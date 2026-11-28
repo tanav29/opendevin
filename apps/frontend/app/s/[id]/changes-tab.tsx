@@ -29,10 +29,6 @@ export default function ChangesTab({
   const [diff, setDiff] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [persisted, setPersisted] = useState(false);
-  const [recoveryPatch, setRecoveryPatch] = useState<{
-    diff: string;
-    capturedAt: string | null;
-  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [message, setMessage] = useState("");
@@ -81,13 +77,16 @@ export default function ChangesTab({
     truncated?: boolean;
     persisted?: boolean;
     error?: string;
-    recoveryPatch?: { diff: string; capturedAt: string | null } | null;
   };
 
   const readDiff = useCallback(async (): Promise<{ ok: boolean; payload: DiffPayload }> => {
     if (!sessionId) return { ok: false, payload: { error: "" } };
     try {
-      const payload = await api<DiffPayload>(`/api/sessions/${sessionId}/diff`, undefined, 60_000);
+      const payload = await api<DiffPayload>(
+        `/api/sessions/${sessionId}/diff${available ? "" : "?saved=1"}`,
+        undefined,
+        60_000,
+      );
       return { ok: true, payload };
     } catch (error) {
       return {
@@ -95,7 +94,7 @@ export default function ChangesTab({
         payload: { error: error instanceof Error ? error.message : "Changes unavailable. Retry." },
       };
     }
-  }, [sessionId]);
+  }, [available, sessionId]);
 
   const applyDiff = useCallback(({ ok, payload }: { ok: boolean; payload: DiffPayload }) => {
     if (!ok) {
@@ -105,15 +104,12 @@ export default function ChangesTab({
       setDiff(payload.diff ?? "");
       setTruncated(Boolean(payload.truncated));
       setPersisted(Boolean(payload.persisted));
-      setRecoveryPatch(payload.recoveryPatch ?? null);
     }
     setLoading(false);
   }, []);
 
-  // Load persisted diff on mount even when the sandbox is gone; refetch live
-  // whenever the tab becomes active or the sandbox changes.
   useEffect(() => {
-    if (!sessionId) return;
+    if (!sessionId || !active) return;
     let cancelled = false;
     void readDiff().then((result) => {
       if (!cancelled) applyDiff(result);
@@ -121,27 +117,16 @@ export default function ChangesTab({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, readDiff, applyDiff]);
+  }, [sessionId, active, readDiff, applyDiff]);
 
   useEffect(() => {
-    if (!sessionId || !active || !available) return;
-    let cancelled = false;
-    void readDiff().then((result) => {
-      if (!cancelled) applyDiff(result);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId, active, available, sandboxId, readDiff, applyDiff]);
-
-  useEffect(() => {
-    if (active) void readGit();
-  }, [active, sandboxId, readGit]);
+    if (active && available) void readGit();
+  }, [active, available, sandboxId, readGit]);
 
   function refresh() {
     setLoading(true);
     void readDiff().then(applyDiff);
-    void readGit();
+    if (available) void readGit();
   }
 
   async function renameBranch(event: React.FormEvent) {
@@ -182,13 +167,13 @@ export default function ChangesTab({
     }
   }, [diff]);
 
-  async function downloadPatch(content = diff, suffix = "") {
-    if (!content) return;
-    const blob = new Blob([content], { type: "text/x-patch" });
+  function downloadPatch() {
+    if (!diff) return;
+    const blob = new Blob([diff], { type: "text/x-patch" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `session-${sessionId.slice(-8)}${suffix}.patch`;
+    anchor.download = `session-${sessionId.slice(-8)}.patch`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -332,7 +317,7 @@ export default function ChangesTab({
     <div className="flex h-full min-w-0 flex-col">
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
         <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        {editingBranch ? (
+        {editingBranch && available ? (
           <form onSubmit={renameBranch} className="flex min-w-0 flex-1 items-center gap-1">
             <input
               aria-label="Branch name"
@@ -394,7 +379,7 @@ export default function ChangesTab({
           type="button"
           variant="ghost"
           size="icon-xs"
-          onClick={() => void downloadPatch()}
+          onClick={downloadPatch}
           disabled={!diff}
           aria-label="Download patch"
           title="Download patch"
@@ -418,36 +403,88 @@ export default function ChangesTab({
           {committing ? "Pushing…" : "Commit & push"}
         </Button>
       </div>
-      {recoveryPatch && (
-        <div className="flex items-center justify-between gap-3 border-b border-warning/40 bg-warning-muted/30 px-3 py-2 text-xs">
-          <span>
-            Recovery patch from the replaced workspace remains available
-            {recoveryPatch.capturedAt
-              ? ` (captured ${new Date(recoveryPatch.capturedAt).toLocaleString()})`
-              : ""}
-            . It is not applied to this sandbox.
-          </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => void downloadPatch(recoveryPatch.diff, "-recovery")}
-          >
-            Download
-          </Button>
-        </div>
-      )}
-      {!available && diff && (
+      {(!available || (persisted && diff)) && (
         <p className="border-b border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
-          Showing the last saved diff — review/download only. The sandbox is not running and this
-          patch is not applied to a replacement.{" "}
-          <button onClick={onReconnect} className="underline">
-            Reconnect
-          </button>
+          {available
+            ? "Showing a saved session diff."
+            : diff
+              ? "Showing the last saved diff. "
+              : "Sandbox unavailable. "}
+          {!available && (
+            <button onClick={onReconnect} className="underline">
+              Reconnect sandbox
+            </button>
+          )}
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="px-3 pt-3 text-xs">
+        <details open className="mx-3 border-t border-border py-2.5 text-xs">
+          <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+            Session diff{" "}
+            <span className="text-muted-foreground">
+              {loading ? "Loading?" : [persisted && "Saved", truncated && "Truncated"].filter(Boolean).join(" ? ")}
+            </span>
+          </summary>
+          {diff === null && !loading && (
+            <p className="px-3 py-6 text-[13px] text-muted-foreground">
+              Could not load the session diff. Try refreshing.
+            </p>
+          )}
+          {diff !== null && !diff && (
+            <div className="px-3 py-6 text-center">
+              <p className="text-sm font-medium">No changes</p>
+              <p className="mt-1 text-[13px] text-muted-foreground">
+                {persisted ? "No saved file changes to review." : "There are no file changes to review."}
+              </p>
+            </div>
+          )}
+          {diff && parsedFiles.length === 0 && (
+            <div className="px-3 py-4">
+              <p className="text-center text-[13px] text-muted-foreground">
+                Pretty view could not parse this diff — showing raw patch.
+              </p>
+              <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-[11px] whitespace-pre">
+                {diff.slice(0, 20000)}
+              </pre>
+            </div>
+          )}
+          <div
+            className={
+              parsedFiles.length
+                ? "mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border"
+                : ""
+            }
+          >
+            {parsedFiles.map((fileDiff, index) => (
+              <details open key={`${fileDiff.name}-${index}`}>
+                <summary
+                  className="cursor-pointer truncate px-2.5 py-2 font-mono hover:bg-muted/60"
+                  title={fileDiff.name}
+                >
+                  {fileDiff.name}
+                </summary>
+                <div className="min-w-0 overflow-x-auto border-t border-border">
+                  {available &&
+                    !persisted &&
+                    git?.files.some((file) => file.path === fileDiff.name) && (
+                      <div className="flex justify-end px-2 py-1">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => void revertFile(fileDiff.name)}
+                          disabled={reverting === fileDiff.name}
+                        >
+                          {reverting === fileDiff.name ? "Reverting?" : "Revert"}
+                        </Button>
+                      </div>
+                    )}
+                  <FileDiff fileDiff={fileDiff} options={diffOptions} className="w-full" />
+                </div>
+              </details>
+            ))}
+          </div>
+        </details>
+        <div hidden={!available} className="px-3 pt-3 text-xs">
           {gitError && <p className="text-danger">{gitError}</p>}
           {!git && !gitError && <p className="text-muted-foreground">Loading Git details…</p>}
           {git && (
@@ -646,72 +683,6 @@ export default function ChangesTab({
             </>
           )}
         </div>
-        <details open className="mx-3 border-t border-border py-2.5 text-xs">
-          <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-            Session diff{" "}
-            <span className="text-muted-foreground">
-              {loading ? "Loading?" : truncated ? "Truncated" : persisted ? "Saved" : ""}
-            </span>
-          </summary>
-          {diff === null && !loading && (
-            <p className="px-3 py-6 text-[13px] text-muted-foreground">
-              Open this tab to load the workspace diff.
-            </p>
-          )}
-          {diff !== null && !diff && (
-            <div className="px-3 py-6 text-center">
-              <p className="text-sm font-medium">No changes</p>
-              <p className="mt-1 text-[13px] text-muted-foreground">
-                There are no file changes to review.
-              </p>
-            </div>
-          )}
-          {diff && parsedFiles.length === 0 && (
-            <div className="px-3 py-4">
-              <p className="text-center text-[13px] text-muted-foreground">
-                Pretty view could not parse this diff — showing raw patch.
-              </p>
-              <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-[11px] whitespace-pre">
-                {diff.slice(0, 20000)}
-              </pre>
-            </div>
-          )}
-          <div
-            className={
-              parsedFiles.length
-                ? "mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border"
-                : ""
-            }
-          >
-            {parsedFiles.map((fileDiff, index) => (
-              <details open key={`${fileDiff.name}-${index}`}>
-                <summary
-                  className="cursor-pointer truncate px-2.5 py-2 font-mono hover:bg-muted/60"
-                  title={fileDiff.name}
-                >
-                  {fileDiff.name}
-                </summary>
-                <div className="min-w-0 overflow-x-auto border-t border-border">
-                  {available &&
-                    !persisted &&
-                    git?.files.some((file) => file.path === fileDiff.name) && (
-                      <div className="flex justify-end px-2 py-1">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => void revertFile(fileDiff.name)}
-                          disabled={reverting === fileDiff.name}
-                        >
-                          {reverting === fileDiff.name ? "Reverting?" : "Revert"}
-                        </Button>
-                      </div>
-                    )}
-                  <FileDiff fileDiff={fileDiff} options={diffOptions} className="w-full" />
-                </div>
-              </details>
-            ))}
-          </div>
-        </details>
       </div>
     </div>
   );

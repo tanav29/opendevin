@@ -1,24 +1,20 @@
+import { pipeline } from "node:stream/promises";
+import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
 import {
   failAgentTurn,
+  checkAgentModel,
   claimAgentTurn,
-  pipeAgentUIMessageStream,
-  finishAgentTurn,
   releaseAgentTurn,
-  startAgentTurn,
+  runAgentTurn,
   stopAgentTurn,
 } from "../agent/chat.ts";
 import {
   ensureSkillsIgnored,
-  hasUnrestoredWorkspace,
   readWorkspaceHead,
 } from "../lib/workspace.ts";
-import {
-  env,
-  LIMITS,
-  WORKSPACE_PATH,
-} from "../config.ts";
+import { env, LIMITS, WORKSPACE_PATH } from "../config.ts";
 import {
   ownedSession,
   routeParam,
@@ -27,7 +23,7 @@ import {
 import { loadToolLog, parseSkillsBlock } from "../agent/agent.ts";
 import { connectSandboxTools } from "../agent/tools.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
-import { answerQuestionnaire } from "../agent/questionnaire.ts";
+import { answerQuestionnaire } from "../lib/questionnaire.ts";
 import {
   openLiveReply,
   requestLiveStop,
@@ -37,18 +33,19 @@ import z from "zod";
 
 const router = Router();
 
+const chatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(LIMITS.messageChars),
+  questionAnswer: z
+    .object({
+      messageId: z.string().min(1),
+    })
+    .optional(),
+});
+
 router.post("/api/sessions/:id/chat", async (req, res) => {
   const session = await ownedSession(req, routeParam(req, "id"));
 
-  const reqSchema = z.object({
-    message: z.string().trim().min(1).max(LIMITS.messageChars),
-    questionAnswer: z
-      .object({
-        messageId: z.string().min(1),
-      })
-      .optional(),
-  });
-  const parsed = reqSchema.safeParse({
+  const parsed = chatRequestSchema.safeParse({
     ...req.body,
     message: req.body?.message ?? req.body?.prompt,
   });
@@ -90,14 +87,9 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
   }
 
   const modelId = session.model || env.MODEL;
-  if (!env.OPENROUTER_API_KEY && env.NODE_ENV !== "test") {
-    const error =
-      "The agent could not start because OPENROUTER_API_KEY is not configured.";
-    await prisma.projectSession.update({
-      where: { id: session.id },
-      data: { status: "failed", model: modelId, lastError: error },
-    });
-    return res.status(503).json({ error });
+  const modelError = await checkAgentModel(session.id, modelId);
+  if (modelError) {
+    return res.status(503).json({ error: modelError });
   }
   const controller = claimAgentTurn(session.id, "chat");
   if (!controller) {
@@ -110,6 +102,8 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
 
   let liveReply: LiveReplyWriter | null = null;
   const turnSettled = Promise.withResolvers<void>();
+  const failTurn = (error: unknown) =>
+    failAgentTurn(session.id, error, controller.signal);
   try {
     scheduleBackgroundTask(turnSettled.promise);
     const reply = await openLiveReply(session.id, "chat", controller);
@@ -137,7 +131,8 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
           error: "This questionnaire is no longer waiting for an answer.",
         });
       }
-      if (!answered.modelHistory) return res.status(400).json({ error: answered.error });
+      if (!answered.modelHistory)
+        return res.status(400).json({ error: answered.error });
       modelHistory = answered.modelHistory;
       await prisma.$transaction([
         prisma.message.update({
@@ -162,9 +157,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       data: {
         status: "running",
         model: modelId,
-        lastError: hasUnrestoredWorkspace(session.lastError)
-          ? session.lastError
-          : null,
+        lastError: null,
       },
     });
 
@@ -181,7 +174,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     }
     const { tools, projectInstructions, sandbox } = connected;
     controller.signal.throwIfAborted();
-    if (!session.diffBaseCommit && !hasUnrestoredWorkspace(session.lastError)) {
+    if (!session.diffBaseCommit) {
       const diffBaseCommit = await readWorkspaceHead(
         sandbox,
         WORKSPACE_PATH,
@@ -204,54 +197,63 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       await ensureSkillsIgnored(sandbox, WORKSPACE_PATH).catch(() => undefined);
     }
 
-    const result = startAgentTurn(
-      session.id,
-      {
-        repo: session.project.repo,
-        branch: session.branch,
-        modelHistory,
-        tools,
-        projectInstructions,
-        skills: selectedSkills,
+    const agentSettled = Promise.withResolvers<void>();
+    const stream = createUIMessageStream({
+      generateId: () => reply.id,
+      execute: async ({ writer }) => {
+        try {
+          const id = crypto.randomUUID();
+          writer.write({ type: "start" });
+          writer.write({ type: "text-start", id });
+          await runAgentTurn(
+            {
+              repo: session.project.repo,
+              branch: session.branch,
+              modelHistory,
+              tools,
+              projectInstructions,
+              skills: selectedSkills,
+            },
+            { sessionId: session.id, controller, reply, secrets },
+            (delta) => writer.write({ type: "text-delta", id, delta }),
+            (activity) =>
+              writer.write({
+                type: "data-tool-activity",
+                id: activity.id,
+                data: activity,
+              }),
+            (plan) => writer.write({ type: "data-plan", id: "plan", data: plan }),
+          );
+          writer.write({ type: "text-end", id });
+          writer.write({ type: "finish" });
+        } catch (error) {
+          await failTurn(error);
+          throw error;
+        } finally {
+          agentSettled.resolve();
+        }
       },
-      controller,
-    );
-
-    await pipeAgentUIMessageStream(
-      res,
-      reply.id,
-      (onText, onTool, onPlan) =>
-        finishAgentTurn(
-          result,
-          { sessionId: session.id, controller, reply, modelHistory, secrets },
-          onText,
-          onTool,
-          onPlan,
-        ),
-      async (error) => {
-        await failAgentTurn(
-          session.id,
-          error,
-          controller.signal,
-          session.lastError,
-        );
-      },
-    );
-    return;
+      onError: (error) =>
+        error instanceof Error ? error.message : "The agent run failed.",
+    });
+    const response = createUIMessageStreamResponse({ stream });
+    try {
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      await pipeline(response.body!, res);
+    } catch (error) {
+      if (!res.destroyed) throw error;
+    } finally {
+      // Keep the turn reserved until persistence finishes after a disconnect.
+      await agentSettled.promise;
+    }
   } catch (error) {
-    const message = await failAgentTurn(
-      session.id,
-      error,
-      controller.signal,
-      session.lastError,
-    );
+    const message = await failTurn(error);
     if (!res.headersSent) {
       return res
         .status(controller.signal.aborted ? 409 : 500)
         .json({ error: message });
     }
     if (!res.writableEnded) res.end();
-    return;
   } finally {
     await liveReply?.close();
     releaseAgentTurn(session.id, controller);

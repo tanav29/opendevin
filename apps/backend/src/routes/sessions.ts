@@ -1,135 +1,90 @@
 import { Router } from "express";
-import { Sandbox } from "e2b";
+import { randomUUID } from "node:crypto";
 import { prisma } from "../db/prisma.ts";
-import { resolveChatModel, WORKSPACE_PATH } from "../config.ts";
+import { env, WORKSPACE_PATH } from "../config.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
-import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox } from "../agent/sandbox.ts";
+import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
 import { activeTurns, stopAgentTurn } from "../agent/chat.ts";
-import { getLifecycle } from "../lib/lifecycle.ts";
+import { getLifecycle, WORKSPACE_LEASE_MS, workspaceLocked, workspaceOperations } from "../lib/lifecycle.ts";
 import { readLiveReply } from "../lib/live-reply.ts";
-import { FRESH_CLONE_WARNING, snapshotWorkspaceDiff, withContinuityWarning } from "../lib/workspace.ts";
-import {
-  checkpointMetadata,
-  createCheckpointSandbox,
-  createFreshSessionSandbox,
-  findCheckpoint,
-  lockWorkspace,
-  saveCheckpoint,
-} from "../lib/checkpoints.ts";
+import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
 
 const router = Router();
 
-async function idleWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>) {
-  if (activeTurns.has(owner.id) || (owner.status === "running" && (await readLiveReply(owner.id))))
-    throw new HttpError(409, "Stop the active agent turn before changing checkpoints.");
-  // Match the lifecycle's interrupted state after a process restart.
-  const interrupted =
-    owner.status === "running" ||
-    (owner.status === "queued" &&
-      owner.sandboxStatus === "ready" &&
-      Date.now() - owner.updatedAt.getTime() > 30_000);
-  return lockWorkspace(interrupted ? { ...owner, status: "interrupted" } : owner);
+// A database compare-and-swap also excludes requests handled by another process.
+async function lockWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>): Promise<() => Promise<void>> {
+  if (
+    owner.archivedAt ||
+    activeTurns.has(owner.id) ||
+    !["idle", "stopped", "failed", "interrupted"].includes(owner.status) ||
+    !["ready", "error"].includes(owner.sandboxStatus) ||
+    workspaceLocked(owner) ||
+    workspaceOperations.has(owner.id)
+  ) {
+    throw new HttpError(409, "Wait for an idle, unarchived session before replacing the sandbox.");
+  }
+  const operation = randomUUID();
+  workspaceOperations.add(owner.id);
+  try {
+    const claimed = await prisma.projectSession.updateMany({
+      where: {
+        id: owner.id,
+        updatedAt: owner.updatedAt,
+        archivedAt: null,
+        OR: [
+          { workspaceOperation: null },
+          { workspaceOperationAt: { lt: new Date(Date.now() - WORKSPACE_LEASE_MS) } },
+        ],
+      },
+      data: { workspaceOperation: operation, workspaceOperationAt: new Date() },
+    });
+    if (claimed.count !== 1) throw new HttpError(409, "Session changed. Refresh and retry.");
+  } catch (error) {
+    workspaceOperations.delete(owner.id);
+    throw error;
+  }
+  return async () => {
+    try {
+      await prisma.projectSession.updateMany({
+        where: { id: owner.id, workspaceOperation: operation },
+        data: { workspaceOperation: null, workspaceOperationAt: null },
+      });
+    } finally {
+      workspaceOperations.delete(owner.id);
+    }
+  };
 }
 
-router.get("/api/sessions/:id/checkpoints", async (req, res) => {
-  const owner = await ownedSession(req, routeParam(req, "id"));
-  return res.json({
-    checkpoints: await prisma.workspaceCheckpoint.findMany({
-      where: { sessionId: owner.id },
-      orderBy: { createdAt: "desc" },
-      select: checkpointMetadata,
-    }),
-    error: owner.checkpointError,
+async function createFreshSessionSandbox(owner: Awaited<ReturnType<typeof ownedSession>>) {
+  // Reuse normal provisioning/setup without changing the original session on failure.
+  const candidate = await prisma.projectSession.create({
+    data: {
+      projectId: owner.projectId,
+      title: "Preparing replacement sandbox",
+      archivedAt: new Date(),
+      sandboxStatus: "creating",
+      status: "queued",
+      branch: owner.branch,
+    },
   });
-});
-
-router.post("/api/sessions/:id/checkpoints", async (req, res) => {
-  const owner = await ownedSession(req, routeParam(req, "id"));
-  const unlock = await idleWorkspace(owner);
+  let sandboxId = "";
   try {
-    if (!owner.sandboxId || owner.sandboxStatus !== "ready")
-      throw new HttpError(409, "Reconnect the workspace before capturing a checkpoint.");
-    const sandbox = await Sandbox.connect(owner.sandboxId).catch(() => {
-      throw new HttpError(503, "Sandbox unavailable. Previous checkpoints were retained.");
-    });
-    const saved = await saveCheckpoint(
-      owner,
-      sandbox,
-      typeof req.body?.label === "string"
-        ? req.body.label.trim() || "Manual checkpoint"
-        : "Manual checkpoint",
-    );
-    return res.status(201).json(saved);
-  } finally {
-    await unlock();
+    const ready = await provisionSandbox(candidate.id);
+    const result = await prisma.projectSession.findUniqueOrThrow({ where: { id: candidate.id } });
+    sandboxId = result.sandboxId;
+    if (!ready || !sandboxId)
+      throw new HttpError(
+        503,
+        "Fresh sandbox provisioning failed. The previous workspace and recovery data were retained.",
+      );
+    await prisma.projectSession.delete({ where: { id: candidate.id } });
+    return { sandboxId, diffBaseCommit: result.diffBaseCommit };
+  } catch (error) {
+    if (sandboxId) await killSandbox(sandboxId);
+    await prisma.projectSession.delete({ where: { id: candidate.id } }).catch(() => undefined);
+    throw error;
   }
-});
-
-router.delete("/api/sessions/:id/checkpoints/:checkpointId", async (req, res) => {
-  const owner = await ownedSession(req, routeParam(req, "id"));
-  const unlock = await idleWorkspace(owner);
-  try {
-    const checkpoint = await findCheckpoint(owner.id, routeParam(req, "checkpointId"));
-    await prisma.workspaceCheckpoint.delete({ where: { id: checkpoint!.id } });
-    return res.json({ ok: true });
-  } finally {
-    await unlock();
-  }
-});
-
-router.post("/api/sessions/:id/checkpoints/:checkpointId/:action", async (req, res) => {
-  const owner = await ownedSession(req, routeParam(req, "id"));
-  const action = routeParam(req, "action");
-  if (!["restore", "fork"].includes(action)) throw new HttpError(404, "Unknown checkpoint action.");
-  if (action === "restore" && req.body?.confirmReplace !== true)
-    throw new HttpError(
-      409,
-      "Confirm replacement of the current workspace, or fork into a new session.",
-    );
-  const unlock = await idleWorkspace(owner);
-  let replacement: Sandbox | undefined;
-  let adopted = false;
-  try {
-    const checkpoint = await findCheckpoint(owner.id, routeParam(req, "checkpointId"));
-    replacement = await createCheckpointSandbox(owner, checkpoint!);
-    if (action === "fork") {
-      // Nested creation gives the fork its own durable copy in the same transaction.
-      const { id: _id, sessionId: _sessionId, createdAt: _createdAt, ...data } = checkpoint!;
-      const session = await prisma.projectSession.create({
-        data: {
-          projectId: owner.projectId,
-          title: `${owner.title.slice(0, 45)} (checkpoint fork)`,
-          sandboxId: replacement.sandboxId,
-          sandboxStatus: "ready",
-          status: "idle",
-          branch: checkpoint!.branch,
-          diffBaseCommit: checkpoint!.sourceCommit,
-          model: owner.model,
-          checkpoints: { create: { ...data, label: "Fork source" } },
-        },
-      });
-      adopted = true;
-      return res.status(201).json({ sessionId: session.id });
-    }
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: {
-        sandboxId: replacement.sandboxId,
-        sandboxStatus: "ready",
-        status: "idle",
-        branch: checkpoint!.branch,
-        lastError: null,
-        checkpointError: null,
-      },
-    });
-    adopted = true;
-    await killSandbox(owner.sandboxId);
-    return res.json({ restored: true, checkpointId: checkpoint!.id });
-  } finally {
-    if (replacement && !adopted) await killSandbox(replacement.sandboxId);
-    await unlock();
-  }
-});
+}
 
 // Every session the user owns, newest first — powers the /s sidebar.
 router.get("/api/sessions", async (req, res) => {
@@ -227,7 +182,6 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     sandboxId: owner.sandboxId,
     workspacePath: WORKSPACE_PATH,
     lastError: owner.lastError,
-    checkpointError: owner.checkpointError,
     status: owner.status,
     lifecycle,
     liveReply,
@@ -235,7 +189,7 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     repo: owner.project.repo,
     branch: owner.branch,
     createdAt: owner.createdAt,
-    model: owner.model || resolveChatModel().modelId,
+    model: owner.model || env.MODEL,
     plan,
     usage,
     devCommand: owner.project.devCommand ?? "",
@@ -266,62 +220,43 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
     return res.json({
       sandboxStatus: "ready",
       reattached: true,
-      continuity: "existing-sandbox",
     });
   }
 
-  const checkpoint = await findCheckpoint(owner.id, req.body?.checkpointId);
-  if ((!checkpoint || sandboxAvailable) && req.body?.confirmReplace !== true) {
+  if (req.body?.confirmReplace !== true) {
     return res.status(409).json({
       code: "sandbox_reconnect_dirty",
-      error: checkpoint
-        ? "Confirm replacement of the current sandbox with the selected checkpoint."
-        : "No durable checkpoint is available. A fresh clone will lose previous workspace state. Review any saved patch before replacing it.",
+      error: "A fresh sandbox will start from a clean checkout. Review or download any saved diff before replacing the sandbox.",
       patch: owner.lastDiff?.trim() ? { available: true, capturedAt: owner.lastDiffAt } : null,
     });
   }
 
-  const unlock = await idleWorkspace(owner);
+  const interrupted =
+    owner.status === "running" ||
+    (owner.status === "queued" &&
+      owner.sandboxStatus === "ready" &&
+      Date.now() - owner.updatedAt.getTime() > 30_000);
+  const unlock = await lockWorkspace(interrupted ? { ...owner, status: "interrupted" } : owner);
   let replacementId = "";
   let adopted = false;
   try {
-    const fresh = checkpoint ? null : await createFreshSessionSandbox(owner);
-    replacementId = fresh
-      ? fresh.sandboxId
-      : (await createCheckpointSandbox(owner, checkpoint!)).sandboxId;
-    const reviewOnlyPatch = !checkpoint && Boolean(owner.lastDiff?.trim());
+    await snapshotWorkspaceDiff(owner.id);
+    const fresh = await createFreshSessionSandbox(owner);
+    replacementId = fresh.sandboxId;
     await prisma.projectSession.update({
       where: { id: owner.id },
       data: {
         sandboxId: replacementId,
         sandboxStatus: "ready",
         status: "idle",
-        ...(checkpoint ? { branch: checkpoint.branch } : {}),
-        ...(fresh && !reviewOnlyPatch ? { diffBaseCommit: fresh.diffBaseCommit } : {}),
-        lastError: reviewOnlyPatch ? FRESH_CLONE_WARNING : null,
-        checkpointError: null,
+        diffBaseCommit: fresh.diffBaseCommit,
+        lastDiffFromReplacedSandbox: true,
+        lastError: null,
       },
     });
     adopted = true;
     await killSandbox(owner.sandboxId);
-    return res.json({
-      sandboxStatus: "ready",
-      replaced: true,
-      continuity: checkpoint ? "checkpoint" : "fresh-clone",
-      checkpoint: checkpoint
-        ? { id: checkpoint.id, createdAt: checkpoint.createdAt, exclusions: checkpoint.exclusions }
-        : null,
-      reviewOnlyPatch,
-    });
-  } catch (error) {
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: {
-        checkpointError:
-          "Reconnect failed. Existing sandbox, checkpoints, and saved patch were retained.",
-      },
-    });
-    throw error;
+    return res.json({ sandboxStatus: "ready", replaced: true });
   } finally {
     if (replacementId && !adopted) await killSandbox(replacementId);
     await unlock();
@@ -349,10 +284,7 @@ router.post("/api/sessions/:id/kill", async (req, res) => {
       sandboxId: "",
       sandboxStatus: "error",
       status: "stopped",
-      lastError: withContinuityWarning(
-        owner.lastError,
-        "Sandbox killed by user. Reconnect to start a new one.",
-      ),
+      lastError: "Sandbox killed by user. Reconnect to start a new one.",
     },
   });
   return res.json({ ok: true });

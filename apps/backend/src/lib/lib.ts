@@ -45,7 +45,7 @@ export async function ownedSession(req: Request, id: string) {
   ) {
     throw new HttpError(
       409,
-      "A checkpoint operation is in progress. Wait for it to finish.",
+      "The sandbox is being replaced. Wait for it to finish.",
     );
   }
   return owner;

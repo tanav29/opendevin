@@ -21,20 +21,6 @@ export function parseWorkspaceStatus(stdout: string) {
   return changes;
 }
 
-export const FRESH_CLONE_WARNING =
-  "Fresh sandbox created; the previous workspace was not restored. Review the saved patch before continuing.";
-
-export function hasUnrestoredWorkspace(lastError: string | null | undefined): boolean {
-  return typeof lastError === "string" && lastError.startsWith(FRESH_CLONE_WARNING);
-}
-
-export function withContinuityWarning(
-  previous: string | null | undefined,
-  message: string,
-): string {
-  return hasUnrestoredWorkspace(previous) ? `${FRESH_CLONE_WARNING}\n${message}` : message;
-}
-
 function truncateAtFileBoundary(diff: string): string {
   if (diff.length <= DIFF_MAX_BYTES) return diff;
   const cut = diff.lastIndexOf("\ndiff --git ", DIFF_MAX_BYTES);
@@ -103,36 +89,71 @@ export async function readWorkspaceDiff(
   };
 }
 
-// Best-effort diff snapshot so the Changes tab survives sandbox expiry. The
-// caller owns the final lifecycle status; failures must not silently become idle.
+type SessionDiffSource = {
+  id: string;
+  sandboxId: string;
+  diffBaseCommit: string | null;
+  lastDiff: string | null;
+  lastDiffAt: Date | null;
+  lastDiffTruncated: boolean | null;
+  lastDiffFromReplacedSandbox: boolean;
+};
+
+export async function captureWorkspaceDiff(session: SessionDiffSource) {
+  const capturedAt = new Date();
+  const sandbox = await Sandbox.connect(session.sandboxId);
+  const diffBaseCommit =
+    session.diffBaseCommit ?? (await readWorkspaceHead(sandbox, WORKSPACE_PATH));
+  const patch = await readWorkspaceDiff(sandbox, WORKSPACE_PATH, diffBaseCommit);
+
+  // Keep the previous patch visible until the replacement has changes of its own.
+  if (session.lastDiffFromReplacedSandbox && session.lastDiff && !patch.diff)
+    return null;
+  if (
+    !session.lastDiffFromReplacedSandbox &&
+    session.lastDiffAt &&
+    session.diffBaseCommit === diffBaseCommit &&
+    session.lastDiff === patch.diff &&
+    Boolean(session.lastDiffTruncated) === patch.truncated
+  ) {
+    return patch;
+  }
+
+  await prisma.projectSession.updateMany({
+    where: {
+      id: session.id,
+      sandboxId: session.sandboxId,
+      diffBaseCommit: session.diffBaseCommit,
+      OR: [{ lastDiffAt: null }, { lastDiffAt: { lt: capturedAt } }],
+    },
+    data: {
+      diffBaseCommit,
+      lastDiff: patch.diff,
+      lastDiffAt: capturedAt,
+      lastDiffTruncated: patch.truncated,
+      lastDiffFromReplacedSandbox: false,
+    },
+  });
+  return patch;
+}
+
 export async function snapshotWorkspaceDiff(sessionId: string): Promise<void> {
-  const session = await prisma.projectSession.findUnique({ where: { id: sessionId } });
-  if (!session?.sandboxId) return;
-  // A confirmed replacement leaves the previous review-only patch authoritative
-  // until the user explicitly acts on it. Never overwrite it with fresh-clone state.
-  if (hasUnrestoredWorkspace(session.lastError)) return;
   try {
-    const capturedAt = new Date();
-    const sandbox = await Sandbox.connect(session.sandboxId);
-    const cwd = WORKSPACE_PATH;
-    const diffBaseCommit = session.diffBaseCommit ?? (await readWorkspaceHead(sandbox, cwd));
-    const { diff, truncated } = await readWorkspaceDiff(sandbox, cwd, diffBaseCommit);
-    await prisma.projectSession.updateMany({
-      where: {
-        id: sessionId,
-        sandboxId: session.sandboxId,
-        diffBaseCommit: session.diffBaseCommit,
-        OR: [{ lastDiffAt: null }, { lastDiffAt: { lt: capturedAt } }],
-      },
-      data: {
-        diffBaseCommit,
-        lastDiff: diff,
-        lastDiffAt: capturedAt,
-        lastDiffTruncated: truncated,
+    const session = await prisma.projectSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        sandboxId: true,
+        diffBaseCommit: true,
+        lastDiff: true,
+        lastDiffAt: true,
+        lastDiffTruncated: true,
+        lastDiffFromReplacedSandbox: true,
       },
     });
+    if (session?.sandboxId) await captureWorkspaceDiff(session);
   } catch {
-    // Unreachable sandbox: keep the last known diff and let the caller set state.
+    // Preserve the last successful diff if the sandbox or database is unavailable.
   }
 }
 

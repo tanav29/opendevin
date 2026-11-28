@@ -7,7 +7,22 @@ import { sanitizeRel, shellQuote } from "../lib/sanitize.ts";
 import { runSandbox } from "../lib/lib.ts";
 import { webSearch } from "@exalabs/ai-sdk";
 
-import { questionnaireSchema } from "./questionnaire.ts";
+import { questionnaireSchema } from "../lib/questionnaire.ts";
+
+export const planSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(1).max(500).optional(),
+  steps: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(200),
+        status: z.enum(["pending", "running", "done"]),
+      }),
+    )
+    .min(1)
+    .max(12),
+});
+export type AgentPlan = z.infer<typeof planSchema>;
 
 export type SandboxToolset = ReturnType<typeof sandboxTools>;
 
@@ -130,19 +145,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
     updatePlan: tool({
       description:
         "Publish the full plan before starting multi-step work. Resend the same title and all steps when their status changes. Skip for simple tasks.",
-      inputSchema: z.object({
-        title: z.string().trim().min(1).max(200),
-        description: z.string().trim().min(1).max(500).optional(),
-        steps: z
-          .array(
-            z.object({
-              title: z.string().trim().min(1).max(200),
-              status: z.enum(["pending", "running", "done"]),
-            }),
-          )
-          .min(1)
-          .max(12),
-      }),
+      inputSchema: planSchema,
       execute: async (plan) => plan,
     }),
 

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
 import { currentUser } from "../lib/lib.ts";
-import { resolveChatModel } from "../config.ts";
+import { env } from "../config.ts";
 import { githubRequest, githubTokenForUser } from "../lib/github.ts";
 
 const router = Router();
@@ -11,7 +11,7 @@ router.get("/api/settings", async (req, res) => {
     where: { id: user.id },
     select: { defaultModel: true },
   });
-  res.json({ defaultModel: settings.defaultModel, systemModel: resolveChatModel().modelId });
+  res.json({ defaultModel: settings.defaultModel, systemModel: env.MODEL });
 });
 router.put("/api/settings", async (req, res) => {
   const { user } = await currentUser(req);

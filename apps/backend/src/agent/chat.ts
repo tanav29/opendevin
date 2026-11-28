@@ -1,12 +1,4 @@
-import { pipeline } from "node:stream/promises";
-import {
-  createUIMessageStreamResponse,
-  createUIMessageStream,
-  type ModelMessage,
-  type TextStreamPart,
-  type ToolSet,
-} from "ai";
-import type { Response } from "express";
+import { type ModelMessage, type TextStreamPart, type ToolSet } from "ai";
 import { prisma } from "../db/prisma.ts";
 import {
   loadToolLog,
@@ -18,23 +10,19 @@ import { env, LIMITS } from "../config.ts";
 import {
   connectSandboxTools,
   planSchema,
+  redactToolOutput,
+  truncateOutput,
   type AgentPlan,
   SHARED_FILE_PREFIX,
   type SandboxToolset,
 } from "./tools.ts";
+import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
 import {
-  hasUnrestoredWorkspace,
-  snapshotWorkspaceDiff,
-  withContinuityWarning,
-} from "../lib/workspace.ts";
-import { redactToolOutput, truncateOutput } from "./tools.ts";
-import {
-  questionnaireMarkerJson,
+  questionnaireMarkerJson as markerJson,
   questionnaireSchema,
-} from "./questionnaire.ts";
+} from "../lib/questionnaire.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
-import type { TurnKind } from "../lib/lifecycle.ts";
-import { workspaceOperations } from "../lib/lifecycle.ts";
+import { workspaceOperations, type TurnKind } from "../lib/lifecycle.ts";
 import {
   openLiveReply,
   type LiveReplyWriter,
@@ -81,57 +69,6 @@ export type AgentUsage = {
   totalTokens?: number;
 };
 
-export async function pipeAgentUIMessageStream(
-  res: Response,
-  messageId: string,
-  run: (
-    onText: (delta: string) => void,
-    onTool: (activity: ToolActivity) => void,
-    onPlan: (plan: AgentPlan) => void,
-  ) => Promise<void>,
-  onError: (error: unknown) => Promise<void>,
-): Promise<void> {
-  const turnSettled = Promise.withResolvers<void>();
-  const stream = createUIMessageStream({
-    execute: async ({ writer }) => {
-      try {
-        const id = crypto.randomUUID();
-        writer.write({ type: "start", messageId });
-        writer.write({ type: "text-start", id });
-        await run(
-          (delta) => writer.write({ type: "text-delta", id, delta }),
-          (activity) =>
-            writer.write({
-              type: "data-tool-activity",
-              id: activity.id,
-              data: activity,
-            }),
-          (plan) => writer.write({ type: "data-plan", id: "plan", data: plan }),
-        );
-        writer.write({ type: "text-end", id });
-        writer.write({ type: "finish" });
-      } catch (error) {
-        await onError(error);
-        throw error;
-      } finally {
-        turnSettled.resolve();
-      }
-    },
-    onError: (error) =>
-      error instanceof Error ? error.message : "The agent run failed.",
-  });
-  const response = createUIMessageStreamResponse({ stream });
-  res.writeHead(response.status, Object.fromEntries(response.headers));
-  try {
-    await pipeline(response.body!, res);
-  } catch (error) {
-    if (!res.destroyed) throw error;
-  } finally {
-    // A client disconnect can close the response while the agent is still running.
-    await turnSettled.promise;
-  }
-}
-
 function escapeMarkerAttribute(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -153,8 +90,6 @@ function toolArgument(name: string, input: unknown, secrets: string[]): string {
     edit_file: "path",
     delete_file: "path",
     search: "pattern",
-    ask_user: "question",
-    share_file: "path",
   };
   const batchPaths = Array.isArray(record.files)
     ? record.files.flatMap((file: unknown) =>
@@ -181,52 +116,18 @@ function toolArgument(name: string, input: unknown, secrets: string[]): string {
   return compact.length > 180 ? `${compact.slice(0, 177)}…` : compact;
 }
 
-export function toolCallMarker(
-  name: string,
-  input: unknown,
-  toolCallId?: string,
-  secrets: string[] = [],
-): string {
-  if (name === "ask_user") {
-    const parsed = questionnaireSchema.safeParse(input);
-    return parsed.success
-      ? `\n\n<div data-question='${questionnaireMarkerJson({ ...parsed.data, toolCallId })}'>\n\n`
-      : "";
-  }
-  if (name === "share_file") return "";
-  return activityMarker(name, toolArgument(name, input, secrets));
-}
-
 function activityMarker(name: string, argument: string, id?: string) {
   const idAttribute = id ? ` data-tool-id="${id}"` : "";
   return `\n\n<details data-tool="call" data-arg="${escapeMarkerAttribute(argument)}"${idAttribute}><summary>${name}</summary>\n\n`;
 }
 
-export function fileMarker(payloadJson: string): string {
+function fileMarker(payloadJson: string): string {
   return `\n\n<div data-file='${payloadJson.replace(/'/g, "&#39;")}'>\n\n</div>\n\n`;
-}
-
-export function toolDoneMarker(
-  name: string,
-  partType: string,
-  output: unknown,
-  secrets: string[] = [],
-): string {
-  if (name === "ask_user") return `\n</div>\n\n`;
-  return toolDetailsMarker(toolDetails(name, partType, output, secrets));
 }
 
 function toolDetailsMarker(details: { failed: boolean; output: string }) {
   const payload = markerJson(details.output);
   return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
-}
-
-function markerJson(value: unknown): string {
-  return JSON.stringify(value)
-    .replace(/&/g, "\\u0026")
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/'/g, "&#39;");
 }
 
 function toolDetails(
@@ -284,15 +185,15 @@ function suggestionsMarker(output: unknown, secrets: string[] = []): string {
 }
 
 // Convert SDK events to the chat's text and tool markers.
-export async function drainAgentStream(
+async function drainAgentStream(
   result: {
     fullStream: AsyncIterable<TextStreamPart<ToolSet>>;
     response: Promise<{ messages: ModelMessage[] }>;
     totalUsage?: Promise<AgentUsage | undefined>;
   },
   sink: (chunk: string) => void,
-  secrets: string[] = [],
-  onTool?: (activity: ToolActivity) => void,
+  secrets: string[],
+  onTool: (activity: ToolActivity) => void,
   onPlan?: (plan: AgentPlan) => void,
 ): Promise<{
   messages: ModelMessage[];
@@ -316,7 +217,7 @@ export async function drainAgentStream(
     } else if (p.type === "tool-call") {
       const name = p.toolName;
       if (name === "updatePlan") continue;
-      if (onTool && name !== "ask_user" && name !== "share_file") {
+      if (name !== "ask_user" && name !== "share_file") {
         const activity: ToolActivity = {
           id: crypto.randomUUID(),
           name,
@@ -333,12 +234,12 @@ export async function drainAgentStream(
         onTool(activity);
         continue;
       }
-      if (name !== "share_file") {
-        let marker = toolCallMarker(name, p.input, p.toolCallId, secrets);
-        if (name === "ask_user" && marker) {
-          if (onTool) marker += "</div>\n\n";
-          visibleText += marker;
-        }
+      if (name === "ask_user") {
+        const parsed = questionnaireSchema.safeParse(p.input);
+        const marker = parsed.success
+          ? `\n\n<div data-question='${markerJson({ ...parsed.data, toolCallId: p.toolCallId })}'>\n\n</div>\n\n`
+          : "";
+        visibleText += marker;
         write(marker);
       }
     } else if (p.type === "tool-result" || p.type === "tool-error") {
@@ -354,7 +255,7 @@ export async function drainAgentStream(
           "live" in output &&
           typeof output.live === "string"
         ) {
-          onTool?.({ ...call.activity, output: output.live });
+          onTool({ ...call.activity, output: output.live });
         }
         continue;
       }
@@ -387,7 +288,7 @@ export async function drainAgentStream(
       if (call) {
         const details = toolDetails(name, p.type, output, secrets);
         text[call.index] += toolDetailsMarker(details);
-        onTool?.({
+        onTool({
           ...call.activity,
           output: details.output,
           state: details.failed ? "error" : "complete",
@@ -404,8 +305,8 @@ export async function drainAgentStream(
         visibleText += marker;
         write(marker);
       }
-      if (!call && name !== "share_file" && !(onTool && name === "ask_user")) {
-        write(toolDoneMarker(name, p.type, output, secrets));
+      if (!call && name !== "share_file" && name !== "ask_user") {
+        write(toolDetailsMarker(toolDetails(name, p.type, output, secrets)));
       }
       if (p.type === "tool-result") {
         const marker = suggestionsMarker(output, secrets);
@@ -455,25 +356,27 @@ function turnExtras(planJson: string | null, usage: AgentUsage | undefined) {
   return data;
 }
 
-export async function finishAgentTurn(
-  result: Parameters<typeof drainAgentStream>[0],
+export async function runAgentTurn(
+  opts: Omit<Parameters<typeof streamAgent<SandboxToolset>>[0], "abortSignal">,
   {
     sessionId,
     controller,
     reply,
-    modelHistory,
     secrets,
   }: {
     sessionId: string;
     controller: AbortController;
     reply: LiveReplyWriter;
-    modelHistory: ModelMessage[];
     secrets: string[];
   },
   onText?: (delta: string) => void,
   onTool?: (activity: ToolActivity) => void,
   onPlan?: (plan: AgentPlan) => void,
 ): Promise<void> {
+  if (activeTurns.get(sessionId)?.controller !== controller) {
+    throw new Error("The agent turn is not reserved for this session.");
+  }
+  const result = streamAgent({ ...opts, abortSignal: controller.signal });
   const recordActivity = recordCommandActivity(sessionId, controller, reply);
   const turn = await drainAgentStream(
     result,
@@ -496,7 +399,7 @@ export async function finishAgentTurn(
   const content = turn.text.slice(0, LIMITS.replyChars);
   const toolLog = JSON.stringify(
     sanitizeToolHistory(
-      trimToolLog([...modelHistory, ...turn.messages]),
+      trimToolLog([...opts.modelHistory, ...turn.messages]),
       secrets,
     ),
   );
@@ -517,17 +420,6 @@ export async function finishAgentTurn(
   ]);
 }
 
-export function startAgentTurn(
-  sessionId: string,
-  opts: Omit<Parameters<typeof streamAgent<SandboxToolset>>[0], "abortSignal">,
-  controller: AbortController,
-) {
-  if (activeTurns.get(sessionId)?.controller !== controller) {
-    throw new Error("The agent turn is not reserved for this session.");
-  }
-  return streamAgent({ ...opts, abortSignal: controller.signal });
-}
-
 export function stopAgentTurn(sessionId: string): boolean {
   const active = activeTurns.get(sessionId);
   if (!active) return false;
@@ -546,11 +438,25 @@ export function releaseAgentTurn(
     activeTurns.delete(sessionId);
 }
 
+export async function checkAgentModel(
+  sessionId: string,
+  model: string,
+): Promise<string | null> {
+  if (env.OPENROUTER_API_KEY || env.NODE_ENV === "test") return null;
+
+  const error =
+    "The agent could not start because OPENROUTER_API_KEY is not configured.";
+  await prisma.projectSession.update({
+    where: { id: sessionId },
+    data: { model, status: "failed", lastError: error },
+  });
+  return error;
+}
+
 // Run the opening prompt after provisioning, before a chat stream connects.
 export async function runInitialTurn(sessionId: string): Promise<void> {
   let controller: AbortController | null = null;
   let liveReply: LiveReplyWriter | null = null;
-  let previousError: string | null = null;
   try {
     const session = await prisma.projectSession.findUnique({
       where: { id: sessionId },
@@ -564,22 +470,10 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       },
     });
     if (!session || session.sandboxStatus !== "ready") return;
-    previousError = session.lastError;
     if (session.messages.length) return;
 
     const modelId = session.model || env.MODEL;
-    if (!env.OPENROUTER_API_KEY && env.NODE_ENV !== "test") {
-      await prisma.projectSession.update({
-        where: { id: sessionId },
-        data: {
-          model: modelId,
-          status: "failed",
-          lastError:
-            "The agent could not start because OPENROUTER_API_KEY is not configured.",
-        },
-      });
-      return;
-    }
+    if (await checkAgentModel(sessionId, modelId)) return;
     if (!session.model) {
       await prisma.projectSession.update({
         where: { id: sessionId },
@@ -624,14 +518,11 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       where: { id: sessionId },
       data: {
         status: "running",
-        lastError: hasUnrestoredWorkspace(session.lastError)
-          ? session.lastError
-          : null,
+        lastError: null,
       },
     });
 
-    const result = startAgentTurn(
-      sessionId,
+    await runAgentTurn(
       {
         repo: session.project.repo,
         branch: session.branch,
@@ -639,17 +530,10 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
         tools,
         projectInstructions,
       },
-      controller,
+      { sessionId, controller, reply: liveReply, secrets },
     );
-    await finishAgentTurn(result, {
-      sessionId,
-      controller,
-      reply: liveReply,
-      modelHistory,
-      secrets,
-    });
   } catch (error) {
-    await failAgentTurn(sessionId, error, controller?.signal, previousError);
+    await failAgentTurn(sessionId, error, controller?.signal);
   } finally {
     await liveReply?.close();
     if (controller) releaseAgentTurn(sessionId, controller);
@@ -660,7 +544,6 @@ export async function failAgentTurn(
   sessionId: string,
   error: unknown,
   signal?: AbortSignal,
-  previousError: string | null = null,
 ): Promise<string> {
   const stopped =
     signal?.aborted || (error instanceof Error && error.name === "AbortError");
@@ -676,7 +559,7 @@ export async function failAgentTurn(
       where: { id: sessionId },
       data: {
         status: stopped ? "stopped" : "failed",
-        lastError: withContinuityWarning(previousError, message),
+        lastError: message,
       },
     })
     .catch(() => undefined);

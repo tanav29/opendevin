@@ -22,7 +22,6 @@ import { usePanelPrefs } from "./panel-prefs";
 import { api, ApiError } from "@/lib/api";
 import DevRunButton from "./dev-run-button";
 import SessionInfo from "./session-info";
-import CheckpointsDialog from "./checkpoints-dialog";
 import ChatComposer from "@/components/chat/composer";
 import { parseSuggestions } from "@/components/chat/suggestions";
 import ChatQuestionnaire, { parseQuestion } from "@/components/chat/questionnaire";
@@ -133,7 +132,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const pendingDraft = useRef<(() => void) | null>(null);
   const [sending, setSending] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
-  const [checkpointBusy, setCheckpointBusy] = useState(false);
   const [reconnectConflict, setReconnectConflict] = useState<ReconnectConflict | null>(null);
   const [killing, setKilling] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -262,8 +260,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       const result = await api<{
         replaced?: boolean;
         reattached?: boolean;
-        continuity?: "fresh-clone" | "existing-sandbox" | "checkpoint";
-        checkpoint?: { createdAt: string };
       }>(
         `/api/sessions/${sessionId}/reconnect`,
         {
@@ -273,12 +269,8 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         300_000,
       );
       setReconnectConflict(null);
-      if (result.continuity === "checkpoint") {
-        toast.success(
-          `Restored checkpoint from ${new Date(result.checkpoint!.createdAt).toLocaleString()}. Later unsaved changes are not included.`,
-        );
-      } else if (result.replaced) {
-        toast.info("Fresh sandbox created. The previous workspace was not restored.");
+      if (result.replaced) {
+        toast.info("Fresh sandbox created. You can review saved changes in Git.");
       } else if (result.reattached) {
         toast.success("Reconnected to the existing sandbox.");
       }
@@ -439,7 +431,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   }
 
   const ready = provisioningPhase === "ready" && (status?.sandboxAvailable ?? false);
-  const chatDisabled = !ready || sending || agentBusy || checkpointBusy || reconnecting;
+  const chatDisabled = !ready || sending || agentBusy || reconnecting;
   const sessionNotFound = isNotFoundError(loadError);
   const latestMessage = messages.at(-1);
   const cachedReply = status?.liveReply;
@@ -526,13 +518,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <CheckpointsDialog
-            sessionId={sessionId}
-            ready={ready}
-            busy={agentBusy || sending || reconnecting || killing || deleting}
-            onChanged={() => void refresh(sessionId, false)}
-            onBusyChange={setCheckpointBusy}
-          />
           <DevRunButton
             sessionId={sessionId}
             sandboxReady={ready}
@@ -558,11 +543,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
           </Tooltip>
         </div>
       </header>
-      {status?.checkpointError && (
-        <p role="alert" className="border-b px-4 py-2 text-xs text-destructive">
-          {status.checkpointError} Open Checkpoints to inspect saved copies.
-        </p>
-      )}
       <div className="relative flex min-h-0 flex-1">
         <section
           aria-label="Agent conversation"

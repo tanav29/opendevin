@@ -3,13 +3,13 @@ import { promisify } from "node:util";
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
 import { runInitialTurn, stopAgentTurn } from "../agent/chat.ts";
-import { LIMITS, resolveChatModel } from "../config.ts";
+import { env, LIMITS } from "../config.ts";
 import { githubRepoPath, githubRequest, githubTokenForUser } from "../lib/github.ts";
 import { currentUser, HttpError, ownedProject, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
 import { workspaceLocked } from "../lib/lifecycle.ts";
 import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../lib/sanitize.ts";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
-import { redactToolOutput } from "../agent/tool-output.ts";
+import { redactToolOutput } from "../agent/tools.ts";
 
 const router = Router();
 const execFileAsync = promisify(execFile);
@@ -76,7 +76,7 @@ router.delete("/api/projects/:id", async (req, res) => {
   if (sessions.some(workspaceLocked))
     throw new HttpError(
       409,
-      "Wait for checkpoint operations to finish before deleting this project.",
+      "Wait for sandbox replacement to finish before deleting this project.",
     );
   for (const s of sessions) {
     stopAgentTurn(s.id);
@@ -220,7 +220,7 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       sandboxStatus: "creating",
       branch,
       baseBranch: branch,
-      model: settings?.defaultModel || resolveChatModel().modelId,
+      model: settings?.defaultModel || env.MODEL,
       toolLog: JSON.stringify([{ role: "user", content: message }]),
       messages: { create: { role: "user", content: message } },
     },

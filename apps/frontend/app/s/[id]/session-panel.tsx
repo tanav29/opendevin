@@ -77,7 +77,7 @@ export default function SessionPanel({
   const tabs: { id: Tab; label: string }[] = [
     { id: "files", label: "Files" },
     { id: "terminal", label: "Terminal" },
-    { id: "changes", label: "Changes" },
+    { id: "changes", label: "Git" },
     { id: "preview", label: "Preview" },
     { id: "session", label: "Session" },
   ];

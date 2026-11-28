@@ -25,7 +25,7 @@ export type VerificationPhase = (typeof VERIFICATION_PHASES)[number];
 export type TurnKind = "initial" | "chat";
 
 export const workspaceOperations = new Set<string>();
-export const CHECKPOINT_LEASE_MS = 30 * 60_000;
+export const WORKSPACE_LEASE_MS = 30 * 60_000;
 export function workspaceLocked(session: {
   workspaceOperation?: string | null;
   workspaceOperationAt?: Date | null;
@@ -33,7 +33,7 @@ export function workspaceLocked(session: {
   return Boolean(
     session.workspaceOperation &&
     (!session.workspaceOperationAt ||
-      Date.now() - session.workspaceOperationAt.getTime() < CHECKPOINT_LEASE_MS),
+      Date.now() - session.workspaceOperationAt.getTime() < WORKSPACE_LEASE_MS),
   );
 }
 
