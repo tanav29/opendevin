@@ -1,12 +1,11 @@
 import { tool } from "ai";
 import { Sandbox } from "e2b";
-import { setTimeout } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import { LIMITS, WORKSPACE_PATH } from "../config.ts";
 import { sanitizeRel, shellQuote } from "../lib/sanitize.ts";
-import { runSandbox, type CommandOutput } from "../lib/lib.ts";
-import { redactToolOutput } from "./tool-output.ts";
+import { runSandbox } from "../lib/lib.ts";
+import { redactToolOutput, truncateOutput } from "./tool-output.ts";
 import { webSearch } from "@exalabs/ai-sdk";
 
 export type SandboxToolset = ReturnType<typeof sandboxTools>;
@@ -45,93 +44,32 @@ export async function connectSandboxTools(
   }
 }
 
-export function truncateOutput(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  const marker = "\n... [output truncated] ...\n";
-  if (maxChars <= marker.length) return marker.slice(0, maxChars);
-  const kept = maxChars - marker.length;
-  const head = Math.floor(kept / 2);
-  return text.slice(0, head) + marker + text.slice(text.length - (kept - head));
-}
+export const planSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(1).max(500).optional(),
+  steps: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(200),
+        status: z.enum(["pending", "running", "done"]),
+      }),
+    )
+    .min(1)
+    .max(12),
+});
 
-function commandOutputTail(maxChars: number, secrets: string[]) {
-  const maxLineChars = 12_000;
-  const lineEdgeChars = maxLineChars / 2 - 1;
-  const secretLines = secrets.flatMap((secret) => secret.split(/\r?\n/));
-  const lineState = () => ({ pending: "", overflow: false, privateKey: false });
-  const streams = { stdout: lineState(), stderr: lineState() };
-  const marker = "[earlier output truncated]\n";
-  const tailLimit = maxChars - marker.length;
-  let tail = "";
-  let truncated = false;
-
-  const append: CommandOutput = (stream, chunk) => {
-    const state = streams[stream];
-    // Keep partial lines until the next chunk so split credentials can be redacted.
-    const lines = (state.pending + chunk).split("\n");
-    state.pending = lines.pop() ?? "";
-    for (const raw of lines) {
-      const line = stripVTControlCharacters(raw.replace(/\r$/, ""));
-      const overflow = state.overflow || line.length > maxLineChars;
-      state.overflow = false;
-
-      const startsKey = /-----BEGIN [^-]*PRIVATE KEY-----/.test(line);
-      const insideKey = state.privateKey || startsKey;
-      state.privateKey =
-        insideKey && !/-----END [^-]*PRIVATE KEY-----/.test(line);
-      if (insideKey && !startsKey) continue;
-
-      let safe = "[redacted private key]";
-      if (!startsKey) {
-        safe = overflow
-          ? "[long line omitted]"
-          : redactToolOutput(line, secretLines);
-      }
-      tail += (stream === "stderr" ? "[stderr] " : "") + safe + "\n";
-      if (tail.length > tailLimit) {
-        truncated = true;
-        tail = tail.slice(-tailLimit);
-      }
-    }
-    if (state.pending.length > maxLineChars) {
-      state.overflow = true;
-      state.pending =
-        state.pending.slice(0, lineEdgeChars) +
-        "…" +
-        state.pending.slice(-lineEdgeChars);
-    }
-  };
-
-  return { append, read: () => (truncated ? marker : "") + tail };
-}
+export type AgentPlan = z.infer<typeof planSchema>;
 
 export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
   const cwd = WORKSPACE_PATH;
   const workspace = {
-    run: (command: string, timeoutMs?: number, onOutput?: CommandOutput) =>
-      runSandbox(sandbox, command, cwd, timeoutMs, undefined, onOutput),
+    run: (command: string, timeoutMs?: number) =>
+      runSandbox(sandbox, command, cwd, timeoutMs),
     read: (path: string) => sandbox.files.read(`${cwd}/${path}`),
     write: (path: string, content: string) =>
       sandbox.files.write(`${cwd}/${path}`, content),
   };
 
-  // Preserve search errors through the output-limiting pipe.
-  async function discover(command: string, limit: number) {
-    const result = await workspace.run(
-      `bash -o pipefail -c ${shellQuote(`${command} | head -n ${limit + 1}`)}`,
-    );
-    if (![0, 1, 141].includes(result.exitCode) || result.stderr.trim()) {
-      return `Search failed (exit=${result.exitCode}): ${truncateOutput(result.stderr || result.stdout, 2000)}`;
-    }
-    const lines = result.stdout.trimEnd().split("\n").filter(Boolean);
-    if (!lines.length) return "No matches.";
-    return (
-      truncateOutput(lines.slice(0, limit).join("\n"), LIMITS.toolStdoutChars) +
-      (lines.length > limit
-        ? "\nMore results; narrow the path/pattern or increase limit."
-        : "")
-    );
-  }
   return {
     // have to improve it as so that it use more comprehensive way like what shadcn https://ui.shadcn.com/docs/components/base/questionnaire
     questionaire: tool({
@@ -179,105 +117,46 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
     }),
     updatePlan: tool({
       description:
-        "Publish progress for multi-step work. Skip for simple tasks. Statuses: pending|in_progress|done.",
-      inputSchema: z.object({
-        tasks: z
-          .array(
-            z.object({
-              title: z
-                .string()
-                .trim()
-                .min(1)
-                .max(200)
-                .describe("Short step title"),
-              status: z
-                .enum(["pending", "in_progress", "done"])
-                .describe("Step status"),
-            }),
-          )
-          .min(1)
-          .max(12),
-      }),
-      execute: async ({ tasks }) => `__PLAN__${JSON.stringify(tasks)}`,
+        "Publish the full plan before starting multi-step work. Resend the same title and all steps when their status changes. Skip for simple tasks.",
+      inputSchema: planSchema,
+      execute: async (plan) => plan,
     }),
 
     listFiles: tool({
-      description:
-        "Find workspace files by filename glob (e.g. '*.ts'). Excludes .git/node_modules. Narrow path/pattern before reading.",
+      description: "List entries in a workspace directory.",
       inputSchema: z.object({
-        path: z.string().default("."),
-        pattern: z.string().min(1).max(200).default("*"),
-        limit: z.number().int().min(1).max(200).default(100),
+        path: z.string().default(".").describe("Workspace-relative directory"),
       }),
-      execute: async ({ path, pattern, limit }) => {
+      execute: async ({ path }) => {
         const rel = sanitizeRel(path);
         if (rel === null) return "Invalid path.";
-        const target = shellQuote(rel ? `./${rel}` : ".");
-        const glob = shellQuote(pattern);
-        const rgGlob = pattern === "*" ? "" : ` --glob ${glob}`;
-        return discover(
-          `if command -v rg >/dev/null 2>&1; then rg --files --hidden${rgGlob} --glob '!.git' --glob '!node_modules' -- ${target}; else find ${target} -type d \\( -name .git -o -name node_modules \\) -prune -o -type f -name ${glob} -print; fi`,
-          limit,
+        const target = shellQuote(rel || ".");
+        const { exitCode, stdout, stderr } = await workspace.run(`ls -- ${target}`);
+        const output = redactToolOutput(
+          stripVTControlCharacters(exitCode === 0 ? stdout : stderr),
+          secrets,
         );
+        return exitCode === 0
+          ? truncateOutput(output, LIMITS.toolStdoutChars)
+          : `exit=${exitCode}\n${truncateOutput(output, LIMITS.toolStderrChars)}`;
       },
     }),
     runCommand: tool({
       description: "Run a shell command",
       inputSchema: z.object({
-        command: z
-          .string()
-          .describe("Shell command, e.g. 'ls -la && cat package.json'"),
+        command: z.string().describe("Shell command, e.g. 'ls -la && cat package.json'"),
         timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
-        max_output_chars: z
-          .number()
-          .int()
-          .min(500)
-          .max(LIMITS.toolStdoutChars)
-          .default(6000),
+        max_output_chars: z.number().int().min(500).max(LIMITS.toolStdoutChars).default(6000),
       }),
-      execute: async function* ({ command, timeoutMs, max_output_chars }) {
-        const log = commandOutputTail(max_output_chars, secrets);
-        let update = Promise.withResolvers<void>();
-        // Settle the promise even if the generator is paused while yielding a preview.
-        const finished = workspace
-          .run(command, timeoutMs, (stream, chunk) => {
-            log.append(stream, chunk);
-            update.resolve();
-          })
-          .then(
-            (result) => ({ result }),
-            (error: unknown) => ({ error }),
-          );
-        let last = "";
-        while (true) {
-          const outcome = await Promise.race([finished, update.promise]);
-          if (outcome) {
-            if ("error" in outcome) throw outcome.error;
-            const { exitCode } = outcome.result;
-            const stdout = redactToolOutput(
-              stripVTControlCharacters(outcome.result.stdout),
-              secrets,
-            );
-            const stderr = redactToolOutput(
-              stripVTControlCharacters(outcome.result.stderr),
-              secrets,
-            );
-            yield `exit=${exitCode}` +
-              (stdout
-                ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}`
-                : "") +
-              (stderr
-                ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}`
-                : "");
-            return;
-          }
-          update = Promise.withResolvers<void>();
-          const output = log.read();
-          if (output === last) continue;
-          last = output;
-          yield { live: output };
-          await Promise.race([finished, setTimeout(100)]);
-        }
+      execute: async ({ command, timeoutMs, max_output_chars }) => {
+        const result = await workspace.run(command, timeoutMs);
+        const stdout = redactToolOutput(stripVTControlCharacters(result.stdout), secrets);
+        const stderr = redactToolOutput(stripVTControlCharacters(result.stderr), secrets);
+        return (
+          `exit=${result.exitCode}` +
+          (stdout ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}` : "") +
+          (stderr ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}` : "")
+        );
       },
     }),
     readFile: tool({

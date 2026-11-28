@@ -13,11 +13,12 @@ import {
   sanitizeToolHistory,
   streamAgent,
   trimToolLog,
-  type SkillSelection,
 } from "./agent.ts";
-import { isChatEmulated, LIMITS, resolveChatModel } from "../config.ts";
+import { env, LIMITS } from "../config.ts";
 import {
   connectSandboxTools,
+  planSchema,
+  type AgentPlan,
   SHARED_FILE_PREFIX,
   type SandboxToolset,
 } from "./tools.ts";
@@ -82,6 +83,7 @@ export async function pipeAgentUIMessageStream(
   run: (
     onText: (delta: string) => void,
     onTool: (activity: ToolActivity) => void,
+    onPlan: (plan: AgentPlan) => void,
   ) => Promise<void>,
   onError: (error: unknown) => Promise<void>,
 ): Promise<void> {
@@ -100,6 +102,7 @@ export async function pipeAgentUIMessageStream(
               id: activity.id,
               data: activity,
             }),
+          (plan) => writer.write({ type: "data-plan", id: "plan", data: plan }),
         );
         writer.write({ type: "text-end", id });
         writer.write({ type: "finish" });
@@ -144,29 +147,6 @@ function questionPayload(input: unknown, toolCallId?: string): string {
     /'/g,
     "&#39;",
   );
-}
-
-function planPayload(input: unknown): string {
-  let tasks: { title: string; status: string }[] = [];
-  if (input && typeof input === "object") {
-    const rec = input as Record<string, unknown>;
-    if (Array.isArray(rec.tasks)) {
-      tasks = rec.tasks
-        .filter(
-          (t): t is Record<string, unknown> => !!t && typeof t === "object",
-        )
-        .map((t) => ({
-          title: typeof t.title === "string" ? t.title.slice(0, 200) : "",
-          status:
-            t.status === "done" || t.status === "in_progress"
-              ? String(t.status)
-              : "pending",
-        }))
-        .filter((t) => t.title)
-        .slice(0, 12);
-    }
-  }
-  return JSON.stringify(tasks).replace(/'/g, "&#39;");
 }
 
 function escapeMarkerAttribute(value: string): string {
@@ -226,8 +206,6 @@ export function toolCallMarker(
 ): string {
   if (name === "ask_user")
     return `\n\n<div data-question='${questionPayload(input, toolCallId)}'>\n\n`;
-  if (name === "update_plan")
-    return `\n\n<div data-plan='${planPayload(input)}'>\n\n`;
   if (name === "share_file") return "";
   return activityMarker(name, toolArgument(name, input, secrets));
 }
@@ -247,11 +225,7 @@ export function toolDoneMarker(
   output: unknown,
   secrets: string[] = [],
 ): string {
-  if (name === "ask_user" || name === "update_plan") return `\n</div>\n\n`;
-  if (typeof output === "string" && output.startsWith("__PLAN__")) {
-    const raw = output.slice("__PLAN__".length).replace(/'/g, "&#39;");
-    return `\n<div data-plan='${raw}'>\n\n</div>\n\n`;
-  }
+  if (name === "ask_user") return `\n</div>\n\n`;
   return toolDetailsMarker(toolDetails(name, partType, output, secrets));
 }
 
@@ -260,7 +234,7 @@ function toolDetailsMarker(details: { failed: boolean; output: string }) {
   return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
 }
 
-function markerJson(value: string | string[]): string {
+function markerJson(value: unknown): string {
   return JSON.stringify(value)
     .replace(/&/g, "\\u0026")
     .replace(/</g, "\\u003c")
@@ -332,6 +306,7 @@ export async function drainAgentStream(
   sink: (chunk: string) => void,
   secrets: string[] = [],
   onTool?: (activity: ToolActivity) => void,
+  onPlan?: (plan: AgentPlan) => void,
 ): Promise<{
   messages: ModelMessage[];
   text: string;
@@ -353,10 +328,10 @@ export async function drainAgentStream(
       write(p.text);
     } else if (p.type === "tool-call") {
       const name = p.toolName;
+      if (name === "updatePlan") continue;
       if (
         onTool &&
         name !== "ask_user" &&
-        name !== "update_plan" &&
         name !== "share_file"
       ) {
         const activity: ToolActivity = {
@@ -377,7 +352,7 @@ export async function drainAgentStream(
       }
       if (name !== "share_file") {
         let marker = toolCallMarker(name, p.input, p.toolCallId, secrets);
-        if (name === "ask_user" || name === "update_plan") {
+        if (name === "ask_user") {
           if (onTool) marker += "</div>\n\n";
           visibleText += marker;
         }
@@ -397,6 +372,32 @@ export async function drainAgentStream(
           typeof output.live === "string"
         ) {
           onTool?.({ ...call.activity, output: output.live });
+        }
+        continue;
+      }
+      if (name === "updatePlan") {
+        const parsed = planSchema.safeParse(output);
+        if (parsed.success) {
+          const { title, description, steps } = parsed.data;
+          const plan: AgentPlan = {
+            title: redactToolOutput(title, secrets),
+            description: description && redactToolOutput(description, secrets),
+            steps: steps.map((step) => ({
+              ...step,
+              title: redactToolOutput(step.title, secrets),
+            })),
+          };
+          onPlan?.(plan);
+
+          // Existing chat and session views still read the task-array format.
+          const tasks = plan.steps.map((step) => ({
+            ...step,
+            status: step.status === "running" ? "in_progress" : step.status,
+          }));
+          planJson = JSON.stringify(tasks);
+          const marker = `\n\n<div data-plan='${markerJson(tasks)}'>\n\n</div>\n\n`;
+          visibleText += marker;
+          write(marker);
         }
         continue;
       }
@@ -423,7 +424,7 @@ export async function drainAgentStream(
       if (
         !call &&
         name !== "share_file" &&
-        !(onTool && (name === "ask_user" || name === "update_plan"))
+        !(onTool && name === "ask_user")
       ) {
         write(toolDoneMarker(name, p.type, output, secrets));
       }
@@ -431,13 +432,6 @@ export async function drainAgentStream(
         const marker = suggestionsMarker(output, secrets);
         visibleText += marker;
         write(marker);
-      }
-      if (
-        name === "update_plan" &&
-        typeof output === "string" &&
-        output.startsWith("__PLAN__")
-      ) {
-        planJson = output.slice("__PLAN__".length);
       }
     } else if (p.type === "error") {
       throw p.error;
@@ -499,6 +493,7 @@ export async function finishAgentTurn(
   },
   onText?: (delta: string) => void,
   onTool?: (activity: ToolActivity) => void,
+  onPlan?: (plan: AgentPlan) => void,
 ): Promise<void> {
   const recordActivity = recordCommandActivity(sessionId, controller, reply);
   const turn = await drainAgentStream(
@@ -512,6 +507,7 @@ export async function finishAgentTurn(
       recordActivity(activity);
       onTool?.(activity);
     },
+    onPlan,
   );
 
   if (!turn.visibleText.trim())
@@ -540,6 +536,17 @@ export async function finishAgentTurn(
       },
     }),
   ]);
+}
+
+export function startAgentTurn(
+  sessionId: string,
+  opts: Omit<Parameters<typeof streamAgent<SandboxToolset>>[0], "abortSignal">,
+  controller: AbortController,
+) {
+  if (activeTurns.get(sessionId)?.controller !== controller) {
+    throw new Error("The agent turn is not reserved for this session.");
+  }
+  return streamAgent({ ...opts, abortSignal: controller.signal });
 }
 
 export function stopAgentTurn(sessionId: string): boolean {
@@ -581,9 +588,8 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
     previousError = session.lastError;
     if (session.messages.length) return;
 
-    const configured = resolveChatModel();
-    const modelId = session.model || configured.modelId;
-    if (!configured.apiKey && !isChatEmulated()) {
+    const modelId = session.model || env.MODEL;
+    if (!env.OPENROUTER_API_KEY && env.NODE_ENV !== "test") {
       await prisma.projectSession.update({
         where: { id: sessionId },
         data: {
@@ -648,8 +654,6 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
     const result = startAgentTurn(
       sessionId,
       {
-        modelId,
-        apiKey: configured.apiKey,
         repo: session.project.repo,
         branch: session.branch,
         modelHistory,

@@ -15,10 +15,8 @@ import {
   readWorkspaceHead,
 } from "../lib/workspace.ts";
 import {
-  isChatEmulated,
+  env,
   LIMITS,
-  model,
-  resolveChatModel,
   WORKSPACE_PATH,
 } from "../config.ts";
 import {
@@ -26,7 +24,7 @@ import {
   routeParam,
   scheduleBackgroundTask,
 } from "../lib/lib.ts";
-import { buildSystemPrompt, compactToolContext, loadToolLog, parseSkillsBlock, streamAgent } from "../agent/agent.ts";
+import { loadToolLog, parseSkillsBlock } from "../agent/agent.ts";
 import { connectSandboxTools } from "../agent/tools.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import { answerQuestionnaire } from "../agent/questionnaire.ts";
@@ -36,7 +34,6 @@ import {
   type LiveReplyWriter,
 } from "../lib/live-reply.ts";
 import z from "zod";
-import { streamText } from "ai";
 
 const router = Router();
 
@@ -92,9 +89,8 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     });
   }
 
-  const configured = resolveChatModel();
-  const modelId = session.model || configured.modelId;
-  if (!configured.apiKey && !isChatEmulated()) {
+  const modelId = session.model || env.MODEL;
+  if (!env.OPENROUTER_API_KEY && env.NODE_ENV !== "test") {
     const error =
       "The agent could not start because OPENROUTER_API_KEY is not configured.";
     await prisma.projectSession.update({
@@ -207,39 +203,29 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       await ensureSkillsIgnored(sandbox, WORKSPACE_PATH).catch(() => undefined);
     }
 
-    const resumesQuestion = modelHistory.at(-1)?.role === "tool";
-    const result = streamText({
-      model,
-      system: buildSystemPrompt({
-        opts.repo,
-        opts.branch,
-        opts.projectInstructions,
-        opts.skills,
-      }),
-      messages: opts.modelHistory,
-      prepareStep: ({ messages, stepNumber }) => ({
-        messages: compactToolContext(messages), // what the fuck is tis
-        activeTools: emulated
-          ? (resumesQuestion
-              ? []
-              : (EMULATED_TOOL_STAGES[stepNumber] ?? [])
-            ).filter((name) => Object.hasOwn(opts.tools, name))
-          : undefined,
-      }),
-      tools: opts.tools,
-      stopWhen: AGENT_STOP,
-      abortSignal: opts.abortSignal,
-    });
+    const result = startAgentTurn(
+      session.id,
+      {
+        repo: session.project.repo,
+        branch: session.branch,
+        modelHistory,
+        tools,
+        projectInstructions,
+        skills: selectedSkills,
+      },
+      controller,
+    );
 
     await pipeAgentUIMessageStream(
       res,
       reply.id,
-      (onText, onTool) =>
+      (onText, onTool, onPlan) =>
         finishAgentTurn(
           result,
           { sessionId: session.id, controller, reply, modelHistory, secrets },
           onText,
           onTool,
+          onPlan,
         ),
       async (error) => {
         await failAgentTurn(

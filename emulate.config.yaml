@@ -16,10 +16,11 @@ ai:
       reply:
         - { type: text, text: "I’ll set up sample files and check the workspace tools." }
         - type: tool_call
-          name: update_plan
+          name: updatePlan
           arguments:
-            tasks:
-              - { title: Write sample files, status: in_progress }
+            title: Exercise workspace tools
+            steps:
+              - { title: Write sample files, status: running }
               - { title: Exercise workspace tools, status: pending }
               - { title: Collect tool results, status: pending }
         - type: tool_call
@@ -80,9 +81,10 @@ ai:
       reply:
         - &finish_plan
           type: tool_call
-          name: update_plan
+          name: updatePlan
           arguments:
-            tasks:
+            title: Exercise workspace tools
+            steps:
               - { title: Write sample files, status: done }
               - { title: Exercise workspace tools, status: done }
               - { title: Collect tool results, status: done }
@@ -94,7 +96,7 @@ ai:
             options: ["Markdown", "Plain text"]
 
     - id: chat-plan
-      match: { stream: true, tool: update_plan, hasToolResult: true }
+      match: { stream: true, tool: updatePlan, hasToolResult: true }
       reply: [*finish_plan]
 
     - id: chat-summary

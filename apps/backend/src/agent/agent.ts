@@ -8,6 +8,7 @@ import {
 } from "ai";
 import { redactToolOutput, truncateOutput } from "./tool-output.ts";
 import {
+  env,
   model,
   LIMITS,
   TOOL_LOG_MAX_MESSAGES,
@@ -19,7 +20,7 @@ export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 
 // emulate.config.yaml selects each stage by the tools exposed to the model.
 const EMULATED_TOOL_STAGES = [
-  ["run_command", "update_plan"],
+  ["run_command", "updatePlan"],
   ["write_file"],
   [
     "list_files",
@@ -31,8 +32,36 @@ const EMULATED_TOOL_STAGES = [
     "web_search",
     "web_fetch",
   ],
-  ["update_plan", "ask_user"],
+  ["updatePlan", "ask_user"],
 ];
+
+export function streamAgent<Tools extends ToolSet>(opts: {
+  repo: string | null;
+  branch: string;
+  modelHistory: ModelMessage[];
+  tools: Tools;
+  projectInstructions?: string;
+  skills?: SkillSelection[];
+  abortSignal?: AbortSignal;
+}) {
+  const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
+  return streamText({
+    model,
+    system: buildSystemPrompt(opts.repo, opts.branch, opts.projectInstructions, opts.skills),
+    messages: opts.modelHistory,
+    prepareStep: ({ messages, stepNumber }) => ({
+      messages: compactToolContext(messages),
+      activeTools: env.NODE_ENV === "test"
+        ? (resumesQuestion ? [] : (EMULATED_TOOL_STAGES[stepNumber] ?? [])).filter(
+            (name) => Object.hasOwn(opts.tools, name),
+          )
+        : undefined,
+    }),
+    tools: opts.tools,
+    stopWhen: AGENT_STOP,
+    abortSignal: opts.abortSignal,
+  });
+}
 
 // toolLog stores model history. Message stores the chat shown to the user.
 export async function loadToolLog(sessionId: string): Promise<ModelMessage[]> {
