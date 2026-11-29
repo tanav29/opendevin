@@ -2,7 +2,7 @@ import cors from "cors";
 import express from "express";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth/auth.ts";
-import { frontendOrigins, LIMITS } from "./config.ts";
+import { env, frontendOrigins, LIMITS } from "./config.ts";
 import { errorMiddleware } from "./lib/lib.ts";
 import chatRoutes from "./routes/chat.ts";
 import githubRoutes from "./routes/github.ts";
@@ -34,4 +34,9 @@ app.use(
 
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorMiddleware);
+
+app.listen(env.PORT, () => {
+  console.log("OD Backend runnning on " + env.PORT);
+});
+
 export default app;
