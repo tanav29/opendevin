@@ -1,14 +1,12 @@
-"use client";
+﻿"use client";
 
 import { File as CodeFile } from "@pierre/diffs/react";
-import { useCallback, useEffect, useState } from "react";
 import { FileTree, useFileTree, useFileTreeSelection } from "@pierre/trees/react";
-import { api, ApiError } from "@/lib/api";
+import { FileCode, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { toast } from "sonner";
+import { api, ApiError } from "@/lib/api";
 
 export default function FilesTab({
   sessionId,
@@ -21,52 +19,18 @@ export default function FilesTab({
   available: boolean;
   onReconnect: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [editorOpen, setEditorOpen] = useState(false);
   const [paths, setPaths] = useState<string[]>([]);
   const [pathsTruncated, setPathsTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [pathInput, setPathInput] = useState("");
-  const [loadedPath, setLoadedPath] = useState("");
-  const [fileContent, setFileContent] = useState("");
-  const [savedContent, setSavedContent] = useState("");
-  const [contentTruncated, setContentTruncated] = useState(false);
-  const [fileLoading, setFileLoading] = useState(false);
-  const [fileError, setFileError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const dirty = Boolean(loadedPath) && fileContent !== savedContent;
-  const pathMismatch = Boolean(loadedPath) && pathInput !== loadedPath;
-  const { model } = useFileTree({ paths: [], search: true });
+  const [listError, setListError] = useState("");
+  const { model } = useFileTree({ paths: [], search: true, density: "compact" });
   const selection = useFileTreeSelection(model);
-
-  useEffect(() => {
-    if (!dirty) return;
-    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    const warnBeforeNavigation = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target.closest("a") : null;
-      if (!target || target.origin !== window.location.origin || target.target === "_blank") return;
-      if (!window.confirm("Leave without saving file changes?")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", warnBeforeUnload);
-    document.addEventListener("click", warnBeforeNavigation, true);
-    return () => {
-      window.removeEventListener("beforeunload", warnBeforeUnload);
-      document.removeEventListener("click", warnBeforeNavigation, true);
-    };
-  }, [dirty]);
-
-  useEffect(() => {
-    model.resetPaths(paths);
-  }, [model, paths]);
+  const selectedPath = selection[0];
+  const filePath = selectedPath && paths.includes(selectedPath) ? selectedPath : "";
 
   const readPaths = useCallback(async () => {
     setLoading(true);
+    setListError("");
     try {
       const data = await api<{ paths?: string[]; truncated?: boolean }>(
         `/api/sessions/${sessionId}/files`,
@@ -76,15 +40,15 @@ export default function FilesTab({
       setPaths(Array.isArray(data.paths) ? data.paths : []);
       setPathsTruncated(Boolean(data.truncated));
     } catch (error) {
-      toast.error(
-        error instanceof ApiError
-          ? error.message
-          : "Could not list files: the server is unreachable.",
-      );
+      setListError(error instanceof ApiError ? error.message : "Could not list workspace files.");
     } finally {
       setLoading(false);
     }
   }, [sessionId]);
+
+  useEffect(() => {
+    model.resetPaths(paths);
+  }, [model, paths]);
 
   useEffect(() => {
     if (!available) return;
@@ -92,91 +56,11 @@ export default function FilesTab({
     return () => window.clearTimeout(timer);
   }, [available, sandboxId, readPaths]);
 
-  const openFile = useCallback(
-    async (path: string) => {
-      if (!path || fileLoading) return;
-      if (dirty && !window.confirm("Discard unsaved file changes?")) return;
-      setEditing(false);
-      setEditorOpen(true);
-      setPathInput(path);
-      setLoadedPath("");
-      setContentTruncated(false);
-      setFileLoading(true);
-      setFileError("");
-      try {
-        const data = await api<{
-          path?: string;
-          content?: string;
-          truncated?: boolean;
-        }>(`/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`, undefined, 60_000);
-        const content = typeof data.content === "string" ? data.content : "";
-        const canonicalPath = data.path || path;
-        setPathInput(canonicalPath);
-        setLoadedPath(canonicalPath);
-        setFileContent(content);
-        setSavedContent(content);
-        setContentTruncated(Boolean(data.truncated));
-      } catch (error) {
-        const message =
-          error instanceof ApiError ? error.message : "Could not open file: server unreachable.";
-        setFileError(message);
-        toast.error(message);
-        setFileContent("");
-        setSavedContent("");
-      } finally {
-        setFileLoading(false);
-      }
-    },
-    [dirty, fileLoading, sessionId],
-  );
-
-  // Open the tree selection in the editor.
-  useEffect(() => {
-    const selected = selection[0];
-    if (
-      selected &&
-      selected !== loadedPath &&
-      !selected.endsWith("/") &&
-      paths.includes(selected)
-    ) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      void openFile(selected);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection]);
-
-  async function saveFile() {
-    if (!loadedPath || pathMismatch || contentTruncated || saving || !dirty) return;
-    setSaving(true);
-    setFileError("");
-    try {
-      await api(
-        `/api/sessions/${sessionId}/file`,
-        {
-          method: "PUT",
-          body: JSON.stringify({
-            path: loadedPath,
-            content: fileContent,
-            expectedContent: savedContent,
-          }),
-        },
-        60_000,
-      );
-      setSavedContent(fileContent);
-    } catch (error) {
-      toast.error(
-        error instanceof ApiError ? error.message : "Could not save file: server unreachable.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
   if (!available) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="text-sm text-muted-foreground">Files need a running sandbox.</p>
-        <Button size="sm" variant="outline" onClick={onReconnect}>
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center">
+        <p className="text-xs text-muted-foreground">Files need a running sandbox.</p>
+        <Button size="xs" variant="outline" onClick={onReconnect}>
           Reconnect sandbox
         </Button>
       </div>
@@ -184,115 +68,128 @@ export default function FilesTab({
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-auto">
-        {loading ? (
-          <p className="px-3 py-4 text-[13px] text-muted-foreground">Listing files…</p>
-        ) : paths.length === 0 ? (
-          <p className="px-3 py-4 text-[13px] text-muted-foreground">No files found.</p>
-        ) : (
-          <FileTree model={model} className="app-file-tree px-1 py-2" />
+    <div className="flex h-full min-w-0 flex-col">
+      <div className="flex items-center justify-between border-b border-border px-2 py-1">
+        <h2 className="px-1 text-xs font-medium">Workspace</h2>
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Refresh files"
+          title="Refresh files"
+          disabled={loading}
+          onClick={() => void readPaths()}
+        >
+          <RefreshCw aria-hidden="true" className={loading ? "motion-safe:animate-spin" : ""} />
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto" aria-busy={loading}>
+        {paths.length > 0 && <FileTree model={model} className="app-file-tree px-1 py-1" />}
+        {(listError || paths.length === 0) && (
+          <p
+            role={listError ? "alert" : "status"}
+            className="px-3 py-2 text-xs text-muted-foreground"
+          >
+            {listError || (loading ? "Loading files…" : "No files found.")}
+          </p>
         )}
       </div>
-      <Dialog
-        open={editorOpen}
-        onOpenChange={(open) => {
-          if (!open && dirty && !window.confirm("Discard unsaved file changes?")) return;
-          setEditorOpen(open);
-          if (!open) setLoadedPath("");
-        }}
-      >
-        <DialogContent className="h-[80vh] max-w-4xl">
-          <DialogTitle>File editor</DialogTitle>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="flex items-center gap-1.5 border-b border-border px-2 py-1.5">
-              <Input
-                value={pathInput}
-                onChange={(e) => setPathInput(e.target.value)}
-                placeholder="path/to/file.ts"
-                className="h-7 font-mono text-[11px]"
-                spellCheck={false}
-              />
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void openFile(pathInput)}
-                disabled={!pathInput || fileLoading}
-              >
-                Open
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => setEditing(!editing)}
-                disabled={!loadedPath || contentTruncated || pathMismatch}
-              >
-                {editing ? "Preview" : "Edit"}
-              </Button>
-              <Button
-                size="xs"
-                onClick={() => void saveFile()}
-                disabled={!loadedPath || pathMismatch || contentTruncated || !dirty || saving}
-              >
-                {saving ? "…" : "Save"}
-              </Button>
-              <span className="ml-auto text-[11px] text-muted-foreground" aria-live="polite">
-                {saving ? "Saving…" : dirty ? "Unsaved changes" : loadedPath ? "Saved" : ""}
-              </span>
-            </div>
-            {fileError && (
-              <p className="border-b border-border px-3 py-1.5 text-xs text-destructive">
-                {fileError}
-              </p>
-            )}
-            {contentTruncated && (
-              <p className="border-b border-border bg-warning-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                This file preview is truncated. It is read-only so omitted content cannot be
-                overwritten.
-              </p>
-            )}
-            {pathMismatch && (
-              <p className="border-b border-border bg-warning-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                The path changed. Open it before editing or saving this file.
-              </p>
-            )}
-            <div className="min-h-0 flex-1 overflow-auto">
-              {fileLoading ? (
-                <p className="px-3 py-4 text-[13px] text-muted-foreground">Loading file…</p>
-              ) : loadedPath && !editing ? (
-                <CodeFile
-                  file={{ name: loadedPath, contents: fileContent }}
-                  options={{
-                    theme: { dark: "pierre-dark", light: "pierre-light" },
-                    overflow: "scroll",
-                  }}
-                />
-              ) : loadedPath ? (
-                <Textarea
-                  value={fileContent}
-                  readOnly={contentTruncated || pathMismatch}
-                  onChange={(e) => {
-                    if (contentTruncated || pathMismatch) return;
-                    setFileContent(e.target.value);
-                  }}
-                  spellCheck={false}
-                  className="min-h-full rounded-none border-0 font-mono text-[12px] leading-5 focus-visible:ring-0"
-                  placeholder="File content…"
-                />
-              ) : (
-                <p className="px-3 py-4 text-[13px] text-muted-foreground">
-                  Select a file in the tree or type a path to edit.
-                </p>
-              )}
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
       {pathsTruncated && (
-        <p className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
-          Showing first 5,000 files.
+        <p className="border-t border-border px-3 py-1 text-xs text-muted-foreground">
+          Showing first {paths.length.toLocaleString()} files
         </p>
       )}
+      {filePath && (
+        <FilePreview
+          key={filePath}
+          sessionId={sessionId}
+          path={filePath}
+          onClose={() => {
+            for (const path of selection) model.getItem(path)?.deselect();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function FilePreview({
+  sessionId,
+  path,
+  onClose,
+}: {
+  sessionId: string;
+  path: string;
+  onClose: () => void;
+}) {
+  const [file, setFile] = useState<{ path?: string; content?: string; truncated?: boolean }>();
+  const [error, setError] = useState("");
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const displayPath = file?.path || path;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<NonNullable<typeof file>>(
+      `/api/sessions/${sessionId}/file?path=${encodeURIComponent(path)}`,
+      { signal: controller.signal },
+      60_000,
+    ).then(
+      (data) => {
+        if (!controller.signal.aborted) setFile(data ?? {});
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(error instanceof ApiError ? error.message : "Could not open file.");
+        }
+      },
+    );
+    return () => controller.abort();
+  }, [sessionId, path]);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent
+        initialFocus={titleRef}
+        className="h-[min(34rem,calc(100dvh-2rem))] max-w-3xl gap-0 overflow-hidden bg-background p-0 shadow-xl [&_[data-slot=dialog-close]]:top-1.5 [&_[data-slot=dialog-close]]:right-2"
+      >
+        <header className="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-border bg-muted/30 px-3 pr-11">
+          <FileCode aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className="truncate font-mono text-xs font-medium outline-none"
+            title={displayPath}
+          >
+            {displayPath}
+          </DialogTitle>
+        </header>
+        {file?.truncated && (
+          <p className="border-b border-border px-3 py-1 text-xs text-muted-foreground">
+            Preview truncated
+          </p>
+        )}
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto" aria-busy={!file && !error}>
+          {file?.content ? (
+            <CodeFile
+              file={{ name: displayPath, contents: file.content }}
+              options={{
+                theme: { dark: "pierre-dark", light: "pierre-light" },
+                disableFileHeader: true,
+                overflow: "scroll",
+              }}
+              className="block py-1 [--diffs-bg-context-override:var(--background)] [--diffs-bg-context-gutter-override:var(--background)]"
+            />
+          ) : (
+            <p role={error ? "alert" : "status"} className="p-3 text-xs text-muted-foreground">
+              {error || (file ? "Empty file" : "Loading file…")}
+            </p>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
