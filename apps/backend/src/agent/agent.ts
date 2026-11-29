@@ -28,7 +28,7 @@ const EMULATED_TOOL_STAGES = [
     "read_files",
     "edit_file",
     "search",
-    "share_file",
+    "shareFile",
     "web_search",
     "web_fetch",
   ],

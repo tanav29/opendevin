@@ -22,22 +22,34 @@ export default function TerminalTab({
   const [status, setStatus] = useState(connecting);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!available) return;
+    const element = containerRef.current;
+    if (!available || !element) return;
     const controller = new AbortController();
     const { signal } = controller;
     const storageKey = "opendevin:terminal:" + sessionId + ":" + sandboxId;
+    let started = false;
+    let fitTerminal: (() => void) | undefined;
+    let resizeFrame: number | undefined;
     let dispose: (() => void) | undefined;
     setStatus(connecting);
 
-    void (async () => {
-      const element = containerRef.current;
-      if (!element) return;
+    async function start(element: HTMLDivElement) {
       try {
-        const [{ Terminal }, { FitAddon }] = await Promise.all([
-          import("@xterm/xterm"),
-          import("@xterm/addon-fit"),
-          document.fonts.ready,
-        ]);
+        const [{ Terminal }, { FitAddon }, { Sandbox, NotFoundError }, { cwd, ...credentials }] =
+          await Promise.all([
+            import("@xterm/xterm"),
+            import("@xterm/addon-fit"),
+            import("e2b"),
+            api<TerminalConnection>(
+              "/api/sessions/" + encodeURIComponent(sessionId) + "/terminal",
+              {
+                method: "POST",
+                body: JSON.stringify({ sandboxId }),
+                signal,
+              },
+            ),
+            document.fonts.ready,
+          ]);
         if (signal.aborted) return;
         const terminal = new Terminal({
           cursorBlink: true,
@@ -45,12 +57,18 @@ export default function TerminalTab({
           fontFamily: getComputedStyle(element).getPropertyValue("--font-geist-mono"),
         });
         const fit = new FitAddon();
+        let handle: CommandHandle | undefined;
+        dispose = () => {
+          void handle?.disconnect().catch(() => {});
+          terminal.dispose();
+        };
         terminal.loadAddon(fit);
         terminal.open(element);
+        fitTerminal = () => fit.fit();
+        if (element.clientWidth && element.clientHeight) fitTerminal();
 
-        let started = false;
-        let sandbox: Sandbox;
-        let handle: CommandHandle | undefined;
+        // The dashboard uses this constructor to connect only to envd.
+        const sandbox = new Sandbox(credentials);
         let pendingInput = "";
         let resizePending = false;
         let sending = false;
@@ -59,14 +77,14 @@ export default function TerminalTab({
         async function flush() {
           if (signal.aborted || !handle || sending || (!pendingInput && !resizePending)) return;
           const { pid } = handle;
-          const data = encoder.encode(pendingInput);
+          const data = pendingInput ? encoder.encode(pendingInput) : undefined;
           const size = resizePending ? { cols: terminal.cols, rows: terminal.rows } : undefined;
           pendingInput = "";
           resizePending = false;
           sending = true;
           try {
             if (size) await sandbox.pty.resize(pid, size, { signal });
-            for (let offset = 0; offset < data.length; offset += 16_384) {
+            for (let offset = 0; data && offset < data.length; offset += 16_384) {
               await sandbox.pty.sendInput(pid, data.subarray(offset, offset + 16_384), { signal });
             }
           } catch {
@@ -80,20 +98,6 @@ export default function TerminalTab({
 
         async function open() {
           try {
-            const [{ Sandbox, NotFoundError }, { cwd, ...credentials }] = await Promise.all([
-              import("e2b"),
-              api<TerminalConnection>(
-                "/api/sessions/" + encodeURIComponent(sessionId) + "/terminal",
-                {
-                  method: "POST",
-                  body: JSON.stringify({ sandboxId }),
-                  signal,
-                },
-              ),
-            ]);
-            if (signal.aborted) return;
-            // The dashboard uses this constructor to connect only to envd.
-            sandbox = new Sandbox(credentials);
             const options = {
               timeoutMs: 0,
               signal,
@@ -110,12 +114,15 @@ export default function TerminalTab({
                 if (!(error instanceof NotFoundError)) throw error;
               }
             }
-            pty ??= await sandbox.pty.create({
-              ...options,
-              cwd,
-              cols: terminal.cols,
-              rows: terminal.rows,
-            });
+            if (signal.aborted) {
+              await pty?.disconnect();
+              return;
+            }
+            let initialSize: { cols: number; rows: number } | undefined;
+            if (!pty) {
+              initialSize = { cols: terminal.cols, rows: terminal.rows };
+              pty = await sandbox.pty.create({ ...options, cwd, ...initialSize });
+            }
             if (signal.aborted) {
               await pty.disconnect();
               return;
@@ -124,7 +131,10 @@ export default function TerminalTab({
             sessionStorage.setItem(storageKey, String(pty.pid));
             terminal.options.disableStdin = false;
             setStatus("");
-            resizePending = true;
+            resizePending =
+              !initialSize ||
+              initialSize.cols !== terminal.cols ||
+              initialSize.rows !== terminal.rows;
             void flush();
 
             function onEnd() {
@@ -143,15 +153,6 @@ export default function TerminalTab({
           }
         }
 
-        const resize = () => {
-          if (!element.clientWidth || !element.clientHeight) return;
-          fit.fit();
-          if (!started) {
-            started = true;
-            void open();
-          }
-        };
-
         terminal.onData((data) => {
           if (!handle) return;
           pendingInput += data;
@@ -161,21 +162,40 @@ export default function TerminalTab({
           resizePending = true;
           void flush();
         });
-        const observer = new ResizeObserver(resize);
-        observer.observe(element);
-        dispose = () => {
-          observer.disconnect();
-          void handle?.disconnect().catch(() => {});
-          terminal.dispose();
-        };
-        resize();
-      } catch {
-        if (!signal.aborted) setStatus("Terminal could not start.");
+        await open();
+      } catch (error) {
+        if (!signal.aborted) {
+          fitTerminal = undefined;
+          dispose?.();
+          dispose = undefined;
+          setStatus(isApiError(error) ? error.message : "Terminal could not start.");
+        }
       }
-    })();
+    }
+
+    const resize = () => {
+      if (!element.clientWidth || !element.clientHeight) return;
+      if (!started) {
+        started = true;
+        void start(element);
+      } else {
+        fitTerminal?.();
+      }
+    };
+    const observer = new ResizeObserver(() => {
+      if (resizeFrame !== undefined) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined;
+        resize();
+      });
+    });
+    observer.observe(element);
+    resize();
 
     return () => {
       controller.abort();
+      observer.disconnect();
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
       dispose?.();
     };
   }, [sessionId, sandboxId, available, retry]);

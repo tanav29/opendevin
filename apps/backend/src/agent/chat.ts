@@ -127,7 +127,7 @@ function activityMarker(name: string, argument: string, id?: string) {
 }
 
 function fileMarker(payloadJson: string): string {
-  return `\n\n<div data-file='${payloadJson.replace(/'/g, "&#39;")}'>\n\n</div>\n\n`;
+  return `\n\n<div data-file='${markerJson(JSON.parse(payloadJson))}'>\n\n</div>\n\n`;
 }
 
 function toolDetailsMarker(details: { failed: boolean; output: string }) {
@@ -222,7 +222,7 @@ async function drainAgentStream(
     } else if (p.type === "tool-call") {
       const name = p.toolName;
       if (name === "updatePlan") continue;
-      if (name !== "ask_user" && name !== "share_file") {
+      if (name !== "ask_user" && name !== "shareFile") {
         const activity: ToolActivity = {
           id: crypto.randomUUID(),
           name,
@@ -300,17 +300,20 @@ async function drainAgentStream(
         });
         calls.delete(p.toolCallId);
       }
-      if (
-        p.type === "tool-result" &&
-        name === "share_file" &&
-        typeof output === "string" &&
-        output.startsWith(SHARED_FILE_PREFIX)
-      ) {
-        const marker = fileMarker(output.slice(SHARED_FILE_PREFIX.length));
+      if (name === "shareFile") {
+        const marker =
+          typeof output === "string" && output.startsWith(SHARED_FILE_PREFIX)
+            ? fileMarker(output.slice(SHARED_FILE_PREFIX.length))
+            : activityMarker(name, "") +
+              toolDetailsMarker({
+                ...toolDetails(name, p.type, output, secrets),
+                failed: true,
+              });
         visibleText += marker;
         write(marker);
+        continue;
       }
-      if (!call && name !== "share_file" && name !== "ask_user") {
+      if (!call && name !== "ask_user") {
         write(toolDetailsMarker(toolDetails(name, p.type, output, secrets)));
       }
       if (p.type === "tool-result") {

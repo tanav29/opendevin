@@ -72,6 +72,7 @@ export function Tool({
         search: SearchIcon,
         run_command: TerminalIcon,
         share_file: ShareIcon,
+        shareFile: ShareIcon,
         ask_user: CircleHelpIcon,
         Questionnaire: CircleHelpIcon,
       } as Record<string, typeof WrenchIcon>

@@ -67,7 +67,7 @@ ai:
           name: search
           arguments: { dir: .opendevin-emulate, glob: "*.md", pattern: Sample }
         - type: tool_call
-          name: share_file
+          name: shareFile
           arguments: { path: .opendevin-emulate/report.md }
         - type: tool_call
           name: web_search

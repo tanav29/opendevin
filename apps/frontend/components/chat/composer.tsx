@@ -197,7 +197,7 @@ export default function ChatComposer({
             )}
           </div>
         )}
-        <InputGroup className="rounded-2xl bg-card dark:bg-card">
+        <InputGroup className="rounded-2xl bg-card has-disabled:bg-card has-disabled:opacity-100 dark:bg-card dark:has-disabled:bg-card">
           {(attachments || skills || notice) && (
             <InputGroupAddon
               align="block-start"
