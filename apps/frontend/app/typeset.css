@@ -215,10 +215,10 @@
       list-style-type: none;
       padding-inline-start: 0.25em;
     }
-    &:where(li.task-list-item > input[type="checkbox"]) {
+    &:where(li.task-list-item > [data-slot="checkbox"]) {
+      display: inline-flex;
       margin-inline-end: 0.5em;
       vertical-align: -0.1em;
-      accent-color: var(--color-primary, currentColor);
     }
 
     /* Disclosures. */

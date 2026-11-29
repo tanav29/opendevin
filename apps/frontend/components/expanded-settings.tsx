@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   notificationKey,
@@ -138,18 +139,16 @@ export function ExpandedSettings({ userId }: { userId: string }) {
             desktop notifications appear when the tab is hidden and permission is granted.
           </p>
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={prefs.completed}
-              onChange={(e) => changePref("completed", e.target.checked)}
+              onCheckedChange={(checked) => changePref("completed", checked)}
             />{" "}
             Session completes
           </label>
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Checkbox
               checked={prefs.failed}
-              onChange={(e) => changePref("failed", e.target.checked)}
+              onCheckedChange={(checked) => changePref("failed", checked)}
             />{" "}
             Session fails
           </label>

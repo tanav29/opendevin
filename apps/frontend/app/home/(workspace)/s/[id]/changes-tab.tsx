@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useConfirm } from "@/components/ui/confirm";
 import { downloadPatch } from "./lib";
 
@@ -534,19 +535,16 @@ export default function ChangesTab({
                     )}
                     {file && (
                       <label className="absolute top-0 left-1.5 z-10 flex size-7 cursor-pointer items-center justify-center rounded hover:bg-muted">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={selectedFiles.includes(path)}
                           disabled={publishing}
-                          onChange={(event) => {
-                            const checked = event.target.checked;
+                          onCheckedChange={(checked) => {
                             setSelectedFiles((current) =>
                               checked
                                 ? [...current, path]
                                 : current.filter((selected) => selected !== path),
                             );
                           }}
-                          className="accent-foreground"
                           aria-label={"Select " + path}
                         />
                       </label>

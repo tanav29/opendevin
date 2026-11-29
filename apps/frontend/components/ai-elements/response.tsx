@@ -2,6 +2,7 @@
 
 import { Children, isValidElement, type ReactNode } from "react";
 import Markdown from "react-markdown";
+import { Checkbox } from "@/components/ui/checkbox";
 import remarkGfm from "remark-gfm";
 import {
   CodeBlock,
@@ -51,6 +52,10 @@ export function Response({ children }: { children: string }) {
         remarkPlugins={[remarkGfm]}
         skipHtml
         components={{
+          input({ type, checked, disabled }) {
+            if (type !== "checkbox") return null;
+            return <Checkbox checked={checked} disabled={disabled} aria-label={checked ? "Completed task" : "Incomplete task"} />;
+          },
           pre({ children }) {
             const child = Children.toArray(children)[0];
             const language = isValidElement<{ className?: string }>(child)
