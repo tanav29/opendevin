@@ -51,7 +51,7 @@ router.get("/api/sessions/:id/git", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
   const repo = parseGitHubRepo(owner.project.repo || "");
   const token = repo ? await githubTokenForUser(owner.project.userId) : null;
-  let branch = owner.branch;
+  let branch = "";
   let files: { path: string; staged: string; unstaged: string }[] = [];
   let commits: { hash: string; subject: string }[] = [];
   let commitsError = "";
@@ -65,9 +65,9 @@ router.get("/api/sessions/:id/git", async (req, res) => {
         run("git branch --show-current"),
         run(GIT_WORKSPACE_STATUS),
       ]);
+      if (current.exitCode === 0) branch = current.stdout.trim();
       if (current.exitCode !== 0 || status.exitCode !== 0)
         throw new Error("Git workspace is unavailable.");
-      branch = current.stdout.trim() || branch;
       files = parseWorkspaceStatus(status.stdout).map(({ path, index, worktree }) => ({
         path,
         staged: index === "?" ? "" : index.trim(),
@@ -115,6 +115,7 @@ router.get("/api/sessions/:id/git", async (req, res) => {
 router.post("/api/sessions/:id/branch", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
   const raw = typeof req.body?.branch === "string" ? req.body.branch.trim() : "";
+  const expectedBranch = req.body?.expectedBranch;
   const branch = sanitizeBranch(raw);
   if (!branch || branch !== raw)
     return res.status(400).json({ error: "Enter a valid branch name." });
@@ -127,18 +128,27 @@ router.post("/api/sessions/:id/branch", async (req, res) => {
     const run = (command: string) =>
       runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
     const current = await run("git branch --show-current");
-    if (current.exitCode !== 0 || !current.stdout.trim())
+    if (current.exitCode !== 0)
+      return res.status(503).json({ error: "Could not read the sandbox branch. Retry." });
+    const source = current.stdout.trim();
+    if (!source)
       return res.status(409).json({ error: "Cannot rename a detached branch." });
-    if (current.stdout.trim() === branch) return res.json({ branch });
-    const renamed = await run(`git branch -m ${shellQuote(branch)}`);
-    if (renamed.exitCode !== 0)
+    if (expectedBranch !== undefined && expectedBranch !== source && branch !== source)
       return res.status(409).json({
-        error: `Could not rename branch: ${(renamed.stderr || renamed.stdout).slice(0, 300)}`,
+        error: "The sandbox branch changed. Refresh Git and try again.",
       });
+    if (source !== branch) {
+      const renamed = await run(`git branch -m -- ${shellQuote(source)} ${shellQuote(branch)}`);
+      if (renamed.exitCode !== 0)
+        return res.status(409).json({
+          error: `Could not rename branch: ${(renamed.stderr || renamed.stdout).slice(0, 300)}`,
+        });
+    }
     try {
       await prisma.projectSession.update({ where: { id: owner.id }, data: { branch } });
     } catch (error) {
-      await run(`git branch -m ${shellQuote(current.stdout.trim())}`);
+      if (source !== branch)
+        await run(`git branch -m -- ${shellQuote(branch)} ${shellQuote(source)}`);
       throw error;
     }
     return res.json({ branch });

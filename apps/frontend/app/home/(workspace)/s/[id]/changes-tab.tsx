@@ -2,7 +2,7 @@
 
 import { FileDiff } from "@pierre/diffs/react";
 import { parsePatchFiles, type FileDiffOptions, type FileDiffMetadata } from "@pierre/diffs";
-import { ArrowUpRight, Download, GitBranch, GitPullRequest, Pencil, RefreshCw } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Download, GitBranch, Pencil, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -15,6 +15,7 @@ export default function ChangesTab({
   sandboxId,
   available,
   active,
+  defaultTitle,
   onReconnect,
   onCommitted,
 }: {
@@ -33,17 +34,12 @@ export default function ChangesTab({
   const [loading, setLoading] = useState(true);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [message, setMessage] = useState("");
-  const [prTitle, setPrTitle] = useState("");
-  const [prBody, setPrBody] = useState("");
-  const [base, setBase] = useState("");
-  const [generating, setGenerating] = useState(false);
-  const [metadataError, setMetadataError] = useState("");
-  const edited = useRef({ message: false, title: false, body: false, base: false });
   const [committing, setCommitting] = useState(false);
   const [creatingPr, setCreatingPr] = useState(false);
   const [createdPr, setCreatedPr] = useState<{ url: string; number: number } | null>(null);
   const [editingBranch, setEditingBranch] = useState(false);
   const [branchName, setBranchName] = useState("");
+  const [branchToRename, setBranchToRename] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [reverting, setReverting] = useState("");
   const [git, setGit] = useState<{
@@ -59,17 +55,21 @@ export default function ChangesTab({
     pullRequestError: string;
   } | null>(null);
   const [gitError, setGitError] = useState("");
+  const gitRequest = useRef(0);
   const readGit = useCallback(async () => {
+    const request = ++gitRequest.current;
     try {
       const data = await api<NonNullable<typeof git>>(
         `/api/sessions/${sessionId}/git`,
         undefined,
         60_000,
       );
+      if (request !== gitRequest.current) return;
       setGit(data);
       setGitError("");
     } catch (error) {
-      setGitError(error instanceof Error ? error.message : "Could not load Git details.");
+      if (request === gitRequest.current)
+        setGitError(error instanceof Error ? error.message : "Could not load Git details.");
     }
   }, [sessionId]);
 
@@ -132,14 +132,19 @@ export default function ChangesTab({
 
   async function renameBranch(event: React.FormEvent) {
     event.preventDefault();
+    if (renaming || committing || creatingPr) return;
     setRenaming(true);
     try {
-      await api(`/api/sessions/${sessionId}/branch`, {
+      const { branch } = await api<{ branch: string }>(`/api/sessions/${sessionId}/branch`, {
         method: "POST",
-        body: JSON.stringify({ branch: branchName }),
+        body: JSON.stringify({ branch: branchName, expectedBranch: branchToRename }),
       });
+      setGit(
+        (current) => current && { ...current, branch, pullRequests: [], pullRequestError: "" },
+      );
+      setCreatedPr(null);
       setEditingBranch(false);
-      refresh();
+      void readGit();
       toast.success("Branch renamed.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not rename branch.");
@@ -199,37 +204,8 @@ export default function ChangesTab({
   const includedFiles = (git?.files || []).filter(
     (file) => !selectedFiles.length || selectedFiles.includes(file.path),
   );
-  useEffect(() => {
-    void api<{ base: string }>(`/api/sessions/${sessionId}/publish-base`)
-      .then((result) => {
-        if (!edited.current.base) setBase(result.base);
-      })
-      .catch(() => setMetadataError("Could not load the default branch. Enter a target branch."));
-  }, [sessionId]);
-
-  async function generateMetadata() {
-    setGenerating(true);
-    setMetadataError("");
-    try {
-      const result = await api<{ message: string; title: string; body: string }>(
-        `/api/sessions/${sessionId}/publish-metadata`,
-        { method: "POST" },
-        180_000,
-      );
-      if (!edited.current.message) setMessage(result.message);
-      if (!edited.current.title) setPrTitle(result.title);
-      if (!edited.current.body) setPrBody(result.body);
-    } catch (error) {
-      setMetadataError(
-        error instanceof Error ? error.message : "Generation failed. Enter details manually.",
-      );
-    } finally {
-      setGenerating(false);
-    }
-  }
-
   async function commit() {
-    if (committing || !available) return;
+    if (committing || creatingPr || !available) return;
     setCommitting(true);
     try {
       const data = await api<{
@@ -266,10 +242,26 @@ export default function ChangesTab({
     }
   }
 
-  async function createPullRequest(event: React.FormEvent) {
-    event.preventDefault();
+  async function createPullRequest() {
+    if (creatingPr || committing || !available) return;
     setCreatingPr(true);
     try {
+      const endpoint = "/api/sessions/" + sessionId;
+      const { base } = await api<{ base: string }>(endpoint + "/publish-base").catch(() => {
+        throw new Error("Could not load the default branch. Try again.");
+      });
+      const details = await api<{ message: string; title: string; body: string }>(
+        endpoint + "/publish-metadata",
+        { method: "POST" },
+        180_000,
+      ).catch(() => null);
+      const singleLine = (value: string) => value.replace(/\p{Cc}+/gu, " ").trim();
+      const title = (
+        singleLine(details?.title ?? "") ||
+        singleLine(defaultTitle) ||
+        "Update workspace"
+      ).slice(0, 250);
+      const commitMessage = (singleLine(details?.message ?? "") || title).slice(0, 200);
       try {
         await api(
           `/api/sessions/${sessionId}/commit`,
@@ -280,7 +272,7 @@ export default function ChangesTab({
               confirmUntracked: true,
               forPullRequest: true,
               base,
-              message: message || prTitle,
+              message: commitMessage,
             }),
           },
           180_000,
@@ -294,22 +286,39 @@ export default function ChangesTab({
         `/api/sessions/${sessionId}/pull-request`,
         {
           method: "POST",
-          body: JSON.stringify({ title: prTitle, body: prBody, base }),
+          body: JSON.stringify({ title, body: details?.body ?? "", base }),
         },
       );
       setCreatedPr(result);
-      void readGit();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create pull request.");
     } finally {
+      refresh();
       setCreatingPr(false);
     }
   }
 
+  const workspaceFiles = available ? (git?.files ?? []) : [];
+  const fileStatuses = new Map(workspaceFiles.map((file) => [file.path, file]));
+  const patchesByPath = new Map<string, FileDiffMetadata[]>();
+  for (const patch of parsedFiles) {
+    const patches = patchesByPath.get(patch.name);
+    if (patches) patches.push(patch);
+    else patchesByPath.set(patch.name, [patch]);
+  }
+  const paths = [...new Set([...fileStatuses.keys(), ...patchesByPath.keys()])];
+  const pullRequest = createdPr ?? git?.pullRequests.find((pr) => pr.state === "open");
+  const publishing = committing || creatingPr;
+  const branchLabel = available
+    ? git?.branch || (git && !git.workspaceError ? "Detached HEAD" : "Git")
+    : "Git";
+  const canPublish =
+    available && git && !git.workspaceError && !publishing && !renaming && !reverting;
+
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
-        <GitBranch className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1">
+        <GitBranch className="ml-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         {editingBranch && available ? (
           <form onSubmit={renameBranch} className="flex min-w-0 flex-1 items-center gap-1">
             <input
@@ -319,7 +328,7 @@ export default function ChangesTab({
               autoFocus
               className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-1 text-xs"
             />
-            <Button type="submit" size="xs" disabled={renaming || !branchName.trim()}>
+            <Button type="submit" size="xs" disabled={renaming || publishing || !branchName.trim()}>
               Save
             </Button>
             <Button
@@ -335,20 +344,21 @@ export default function ChangesTab({
         ) : (
           <>
             <span
-              className="min-w-0 flex-1 truncate text-xs font-medium"
-              title={git?.branch || "Unknown branch"}
+              className="min-w-0 flex-1 truncate font-mono text-xs font-medium"
+              title={branchLabel}
             >
-              {git?.branch || "Git"}
+              {branchLabel}
             </span>
             <Button
               type="button"
               variant="ghost"
               size="icon-xs"
-              disabled={!available || !git?.branch}
+              disabled={!available || !git?.branch || publishing}
               aria-label="Rename branch"
               title="Rename branch"
               onClick={() => {
                 setBranchName(git?.branch || "");
+                setBranchToRename(git?.branch || "");
                 setEditingBranch(true);
               }}
             >
@@ -361,7 +371,7 @@ export default function ChangesTab({
           variant="ghost"
           size="icon-xs"
           onClick={refresh}
-          disabled={loading}
+          disabled={loading || publishing}
           aria-label="Refresh Git changes"
           title="Refresh"
           className="text-muted-foreground"
@@ -380,302 +390,245 @@ export default function ChangesTab({
         >
           <Download className="size-3.5" aria-hidden="true" />
         </Button>
-        <Button
-          size="xs"
-          onClick={() => void commit()}
-          disabled={
-            !git ||
-            !!git.workspaceError ||
-            !git.files.length ||
-            !available ||
-            committing ||
-            creatingPr ||
-            !message.trim()
-          }
-        >
-          {committing ? "Pushing…" : "Commit & push"}
-        </Button>
       </div>
-      {(!available || (persisted && diff)) && (
-        <p className="border-b border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
-          {available
-            ? "Showing a saved session diff."
-            : diff
-              ? "Showing the last saved diff. "
-              : "Sandbox unavailable. "}
-          {!available && (
-            <button onClick={onReconnect} className="underline">
-              Reconnect sandbox
-            </button>
-          )}
-        </p>
-      )}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <details open className="mx-3 border-t border-border py-2.5 text-xs">
-          <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
-            Session diff{" "}
-            <span className="text-muted-foreground">
-              {loading ? "Loading?" : [persisted && "Saved", truncated && "Truncated"].filter(Boolean).join(" ? ")}
-            </span>
-          </summary>
-          {diff === null && !loading && (
-            <p className="px-3 py-6 text-[13px] text-muted-foreground">
-              Could not load the session diff. Try refreshing.
-            </p>
-          )}
-          {diff !== null && !diff && (
-            <div className="px-3 py-6 text-center">
-              <p className="text-sm font-medium">No changes</p>
-              <p className="mt-1 text-[13px] text-muted-foreground">
-                {persisted ? "No saved file changes to review." : "There are no file changes to review."}
-              </p>
-            </div>
-          )}
-          {diff && parsedFiles.length === 0 && (
-            <div className="px-3 py-4">
-              <p className="text-center text-[13px] text-muted-foreground">
-                Pretty view could not parse this diff — showing raw patch.
-              </p>
-              <pre className="mt-3 overflow-x-auto rounded-md border border-border bg-muted p-3 font-mono text-[11px] whitespace-pre">
-                {diff.slice(0, 20000)}
-              </pre>
-            </div>
-          )}
-          <div
-            className={
-              parsedFiles.length
-                ? "mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border"
-                : ""
-            }
-          >
-            {parsedFiles.map((fileDiff, index) => (
-              <details open key={`${fileDiff.name}-${index}`}>
-                <summary
-                  className="cursor-pointer truncate px-2.5 py-2 font-mono hover:bg-muted/60"
-                  title={fileDiff.name}
-                >
-                  {fileDiff.name}
-                </summary>
-                <div className="min-w-0 overflow-x-auto border-t border-border">
-                  {available &&
-                    !persisted &&
-                    git?.files.some((file) => file.path === fileDiff.name) && (
-                      <div className="flex justify-end px-2 py-1">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => void revertFile(fileDiff.name)}
-                          disabled={reverting === fileDiff.name}
-                        >
-                          {reverting === fileDiff.name ? "Reverting?" : "Revert"}
-                        </Button>
-                      </div>
-                    )}
-                  <FileDiff fileDiff={fileDiff} options={diffOptions} className="w-full" />
-                </div>
-              </details>
-            ))}
+      <div className="min-h-0 flex-1 overflow-y-auto text-xs">
+        {(!available || (persisted && diff) || truncated) && (
+          <p className="border-b border-border bg-muted/50 px-3 py-2 text-muted-foreground">
+            {persisted && diff
+              ? "Showing saved changes."
+              : !available
+                ? "Sandbox unavailable."
+                : ""}
+            {truncated && " Diff truncated."}
+            {!available && (
+              <>
+                {" "}
+                <button onClick={onReconnect} className="underline underline-offset-2">
+                  Reconnect
+                </button>
+              </>
+            )}
+          </p>
+        )}
+        <section aria-label="Changed files">
+          <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-2 px-3 py-1">
+            <h3 className="font-medium">
+              Changes{" "}
+              <span className="ml-1 text-muted-foreground tabular-nums">{paths.length || ""}</span>
+            </h3>
+            {workspaceFiles.length > 0 && (
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <span>
+                  {selectedFiles.length ? selectedFiles.length + " selected" : "All files included"}
+                </span>
+                {selectedFiles.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={publishing}
+                    className="underline underline-offset-2 hover:text-foreground"
+                    onClick={() => setSelectedFiles([])}
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        </details>
-        <div hidden={!available} className="px-3 pt-3 text-xs">
-          {gitError && <p className="text-danger">{gitError}</p>}
-          {!git && !gitError && <p className="text-muted-foreground">Loading Git details…</p>}
-          {git && (
-            <>
-              {git.workspaceError && (
-                <p className="text-muted-foreground">
-                  {git.workspaceError}{" "}
-                  <button onClick={onReconnect} className="underline">
+          {available && (gitError || git?.workspaceError) && (
+            <p role="status" className="px-3 py-2 text-muted-foreground">
+              {gitError || git?.workspaceError}
+              {git?.workspaceError && (
+                <>
+                  {" "}
+                  <button onClick={onReconnect} className="underline underline-offset-2">
                     Reconnect
                   </button>
-                </p>
+                </>
               )}
-              <section className="pb-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-medium">
-                    Changes{" "}
-                    <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {git.workspaceError ? "?" : git.files.length}
+            </p>
+          )}
+          {((loading && diff === null) || (available && !git && !gitError)) && (
+            <p role="status" className="px-3 py-2 text-muted-foreground">
+              Loading changes…
+            </p>
+          )}
+          {!loading && diff === null && (
+            <p className="px-3 py-2 text-muted-foreground">
+              Could not load the diff. Try refreshing.
+            </p>
+          )}
+          {diff === "" && paths.length === 0 && (!available || (git && !git.workspaceError)) && (
+            <p className="px-3 pt-1 pb-3 text-muted-foreground">
+              {persisted ? "No saved changes." : "No changes."}
+            </p>
+          )}
+          {paths.length > 0 && (
+            <ul className="divide-y divide-border border-t border-border" aria-label="Files">
+              {paths.map((path) => {
+                const file = fileStatuses.get(path);
+                const patches = patchesByPath.get(path);
+                const status =
+                  file?.unstaged === "?"
+                    ? "New"
+                    : [file?.staged, file?.unstaged].filter(Boolean).join(" / ");
+                const fileLabel = (
+                  <>
+                    <span className="min-w-0 flex-1 truncate font-mono" title={path}>
+                      {path}
                     </span>
-                  </h3>
-                  {selectedFiles.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedFiles([]);
-                      }}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      Clear selection
-                    </button>
-                  )}
-                </div>
-                <p className="mt-1 text-muted-foreground">
-                  {git.files.length > 0 &&
-                    (selectedFiles.length
-                      ? `${selectedFiles.length} selected`
-                      : "All files will be included unless you select files")}
-                </p>
-                {git.files.length ? (
-                  <ul className="mt-2 divide-y divide-border overflow-hidden rounded-lg border border-border">
-                    {git.files.map((file) => (
-                      <li key={file.path}>
-                        <label className="flex cursor-pointer items-center gap-2.5 px-2.5 py-2 hover:bg-muted/60">
-                          <input
-                            type="checkbox"
-                            checked={selectedFiles.includes(file.path)}
-                            onChange={(event) => {
-                              setSelectedFiles((current) =>
-                                event.target.checked
-                                  ? [...current, file.path]
-                                  : current.filter((path) => path !== file.path),
-                              );
-                            }}
-                            className="accent-foreground"
-                            aria-label={`Select ${file.path}`}
-                          />
-                          <span className="min-w-0 flex-1 truncate font-mono" title={file.path}>
-                            {file.path}
-                          </span>
-                          <span
-                            className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                            title={
-                              file.unstaged === "?"
-                                ? "Untracked"
-                                : `Staged: ${file.staged || "none"}; unstaged: ${file.unstaged || "none"}`
-                            }
-                          >
-                            {file.unstaged === "?"
-                              ? "New"
-                              : [file.staged, file.unstaged].filter(Boolean).join(" / ")}
-                          </span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
-                ) : !git.workspaceError ? (
-                  <p className="mt-2 text-muted-foreground">Working tree is clean.</p>
-                ) : null}
-              </section>
-              <section className="space-y-3 border-t border-border py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-medium">Publishing details</h3>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void generateMetadata()}
-                    disabled={generating || !available}
-                  >
-                    {generating ? "Generating?" : "Generate details"}
-                  </Button>
-                </div>
-                {metadataError && (
-                  <p role="alert" className="text-danger">
-                    {metadataError}
-                  </p>
-                )}
-                <label className="block space-y-1">
-                  <span>Commit message</span>
-                  <input
-                    className="w-full rounded-md border border-input bg-background px-2 py-1.5"
-                    value={message}
-                    maxLength={200}
-                    onChange={(e) => {
-                      edited.current.message = true;
-                      setMessage(e.target.value);
-                    }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span>PR title</span>
-                  <input
-                    className="w-full rounded-md border border-input bg-background px-2 py-1.5"
-                    value={prTitle}
-                    maxLength={250}
-                    onChange={(e) => {
-                      edited.current.title = true;
-                      setPrTitle(e.target.value);
-                    }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span>PR body</span>
-                  <textarea
-                    className="min-h-24 w-full rounded-md border border-input bg-background px-2 py-1.5"
-                    value={prBody}
-                    maxLength={60000}
-                    onChange={(e) => {
-                      edited.current.body = true;
-                      setPrBody(e.target.value);
-                    }}
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span>Target base branch</span>
-                  <input
-                    className="w-full rounded-md border border-input bg-background px-2 py-1.5"
-                    value={base}
-                    maxLength={200}
-                    onChange={(e) => {
-                      edited.current.base = true;
-                      setBase(e.target.value);
-                    }}
-                  />
-                </label>
-              </section>
-              <section className="border-t border-border py-3">
-                <div className="flex items-center gap-2.5 rounded-lg bg-muted/50 px-3 py-2.5">
-                  <GitPullRequest
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium">Pull request</p>
-                    <p className="mt-0.5 text-muted-foreground">
-                      {createdPr || git.pullRequests.some((pr) => pr.state === "open")
-                        ? "Ready to review on GitHub"
-                        : "Create a draft from these changes"}
-                    </p>
-                  </div>
-                  {createdPr || git.pullRequests.find((pr) => pr.state === "open") ? (
-                    <a
-                      href={
-                        createdPr?.url || git.pullRequests.find((pr) => pr.state === "open")?.url
-                      }
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1.5 font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      Open PR <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                    </a>
-                  ) : (
-                    <form onSubmit={createPullRequest}>
-                      <Button
-                        type="submit"
-                        size="xs"
-                        disabled={
-                          creatingPr ||
-                          committing ||
-                          !available ||
-                          !!git.workspaceError ||
-                          !prTitle.trim() ||
-                          !base.trim() ||
-                          (!!git.files.length && !message.trim())
+                    {status && (
+                      <span
+                        className="shrink-0 text-[11px] text-muted-foreground"
+                        title={
+                          file?.unstaged === "?"
+                            ? "Untracked"
+                            : "Staged: " +
+                              (file?.staged || "none") +
+                              ", unstaged: " +
+                              (file?.unstaged || "none")
                         }
                       >
-                        {creatingPr ? "Creating?" : "Create PR"}
-                      </Button>
-                    </form>
-                  )}
-                </div>
-                {git.pullRequestError && !createdPr && (
-                  <p className="mt-2 text-muted-foreground">{git.pullRequestError}</p>
-                )}
-              </section>
-            </>
+                        {status}
+                      </span>
+                    )}
+                  </>
+                );
+                return (
+                  <li key={path} className="relative">
+                    {file && (
+                      <label className="absolute top-0 left-1.5 z-10 flex size-7 cursor-pointer items-center justify-center rounded hover:bg-muted">
+                        <input
+                          type="checkbox"
+                          checked={selectedFiles.includes(path)}
+                          disabled={publishing}
+                          onChange={(event) => {
+                            const checked = event.target.checked;
+                            setSelectedFiles((current) =>
+                              checked
+                                ? [...current, path]
+                                : current.filter((selected) => selected !== path),
+                            );
+                          }}
+                          className="accent-foreground"
+                          aria-label={"Select " + path}
+                        />
+                      </label>
+                    )}
+                    {patches ? (
+                      <details className="group/file">
+                        <summary
+                          className={
+                            "flex min-h-7 cursor-pointer list-none items-center gap-1.5 pr-3 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden " +
+                            (file ? "pl-9" : "pl-3")
+                          }
+                        >
+                          <ChevronRight
+                            className="size-3 shrink-0 text-muted-foreground group-open/file:rotate-90"
+                            aria-hidden="true"
+                          />
+                          {fileLabel}
+                        </summary>
+                        <div className="min-w-0 overflow-x-auto border-t border-border">
+                          {file && !persisted && (
+                            <div className="flex justify-end px-2 py-1">
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => void revertFile(path)}
+                                disabled={!!reverting || publishing}
+                              >
+                                {reverting === path ? "Reverting…" : "Revert"}
+                              </Button>
+                            </div>
+                          )}
+                          {patches.map((patch, index) => (
+                            <FileDiff
+                              key={index}
+                              fileDiff={patch}
+                              options={diffOptions}
+                              className="w-full"
+                            />
+                          ))}
+                        </div>
+                      </details>
+                    ) : (
+                      <div className="flex min-h-7 items-center gap-2 pr-3 pl-9">{fileLabel}</div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
+          {diff && parsedFiles.length === 0 && (
+            <details className="border-t border-border px-3 py-2">
+              <summary className="cursor-pointer">Raw patch</summary>
+              <pre className="mt-2 overflow-x-auto bg-muted p-2 font-mono text-[11px]">
+                {diff.slice(0, 20000)}
+              </pre>
+            </details>
+          )}
+        </section>
+        {available && git && (
+          <section
+            aria-label="Publish changes"
+            className="space-y-2 border-t border-border px-3 py-2.5"
+          >
+            {workspaceFiles.length > 0 && (
+              <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (canPublish && message.trim()) void commit();
+                }}
+              >
+                <label className="min-w-32 flex-1 space-y-1">
+                  <span className="block text-muted-foreground">Commit message</span>
+                  <input
+                    className="h-7 w-full rounded-md border border-input bg-background px-2"
+                    value={message}
+                    maxLength={200}
+                    onChange={(event) => setMessage(event.target.value)}
+                  />
+                </label>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  type="submit"
+                  disabled={!canPublish || !message.trim()}
+                >
+                  {committing ? "Pushing…" : "Commit & push"}
+                </Button>
+              </form>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">
+                {pullRequest ? "Pull request #" + pullRequest.number : "Draft pull request"}
+              </span>
+              {pullRequest ? (
+                <a
+                  href={pullRequest.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  Open PR <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                </a>
+              ) : (
+                <Button
+                  size="sm"
+                  type="button"
+                  disabled={!canPublish}
+                  onClick={() => void createPullRequest()}
+                >
+                  {creatingPr ? "Creating PR…" : "Create PR"}
+                </Button>
+              )}
+            </div>
+            {git.pullRequestError && !createdPr && (
+              <p className="text-muted-foreground">{git.pullRequestError}</p>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );
