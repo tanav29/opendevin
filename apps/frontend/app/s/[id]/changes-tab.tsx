@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
+import { downloadPatch } from "./lib";
 
 export default function ChangesTab({
   sessionId,
@@ -167,17 +168,9 @@ export default function ChangesTab({
     }
   }, [diff]);
 
-  function downloadPatch() {
+  function downloadCurrentPatch() {
     if (!diff) return;
-    const blob = new Blob([diff], { type: "text/x-patch" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `session-${sessionId.slice(-8)}.patch`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadPatch(diff, `session-${sessionId.slice(-8)}.patch`);
   }
 
   async function revertFile(path: string) {
@@ -379,7 +372,7 @@ export default function ChangesTab({
           type="button"
           variant="ghost"
           size="icon-xs"
-          onClick={downloadPatch}
+          onClick={downloadCurrentPatch}
           disabled={!diff}
           aria-label="Download patch"
           title="Download patch"

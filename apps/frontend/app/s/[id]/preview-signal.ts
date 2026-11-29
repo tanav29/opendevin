@@ -1,40 +1,22 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+type PreviewSignal = { sessionId: string; url: string; port: number };
 
-export type PreviewSignal = { sessionId: string; url: string; port: number; at: number } | null;
-
-let signal: PreviewSignal = null;
-const listeners = new Set<(signal: NonNullable<PreviewSignal>) => void>();
+let signal: PreviewSignal | null = null;
+const listeners = new Set<(signal: PreviewSignal) => void>();
 
 export function emitPreview(sessionId: string, url: string, port: number) {
-  signal = { sessionId, url, port, at: Date.now() };
+  signal = { sessionId, url, port };
   for (const listener of listeners) listener(signal);
 }
 
-export function getPreviewSignal(): PreviewSignal {
+export function getPreviewSignal() {
   return signal;
 }
 
-export function subscribePreview(listener: (signal: NonNullable<PreviewSignal>) => void) {
+export function subscribePreview(listener: (signal: PreviewSignal) => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
-}
-
-function getSnapshot(): PreviewSignal {
-  return signal;
-}
-
-function getServerSnapshot(): PreviewSignal {
-  return null;
-}
-
-export function usePreviewSignal(): PreviewSignal {
-  return useSyncExternalStore(
-    (listener) => subscribePreview(() => listener()),
-    getSnapshot,
-    getServerSnapshot,
-  );
 }

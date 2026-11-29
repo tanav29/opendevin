@@ -18,22 +18,17 @@ export default function PreviewTab({
   onReconnect: () => void;
   defaultPort?: number;
 }) {
-  const [port, setPort] = useState<string | null>(null);
-  const [path, setPath] = useState("/");
-  // The session header's Run-dev button starts the saved dev command and hands
-  // the resolved URL over via emitPreview. A freshly mounted pane reads the
-  // latest signal for this session; an already-open pane picks it up via the
-  // subscription below.
-  const [url, setUrl] = useState(() => {
+  const [initialPreview] = useState(() => {
     const pending = getPreviewSignal();
-    return pending && pending.sessionId === sessionId ? pending.url : "";
+    return pending?.sessionId === sessionId ? pending : null;
   });
+  const [port, setPort] = useState<string | null>(
+    initialPreview ? String(initialPreview.port) : null,
+  );
+  const [path, setPath] = useState("/");
+  const [url, setUrl] = useState(initialPreview?.url ?? "");
   const [resolving, setResolving] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [, setError] = useState("");
-  const [devInfo, setDevInfo] = useState("");
   const [copied, setCopied] = useState(false);
-  // Request-scoped state (url/error) resets via the parent's key on session/sandbox change.
   const effectivePort = port ?? (defaultPort ? String(defaultPort) : "3000");
 
   useEffect(
@@ -42,45 +37,12 @@ export default function PreviewTab({
         if (next.sessionId !== sessionId) return;
         setPort(String(next.port));
         setUrl(next.url);
-        setError("");
       }),
     [sessionId],
   );
 
-  async function startDev() {
-    setStarting(true);
-    setDevInfo("");
-    try {
-      const data = await api<{
-        url?: string;
-        command?: string;
-        port?: number;
-        log?: string;
-      }>(
-        `/api/sessions/${sessionId}/devserver`,
-        {
-          method: "POST",
-          body: JSON.stringify({ port: Number(effectivePort) || 3000 }),
-        },
-        90_000,
-      );
-      if (!data.url) {
-        toast.error("Could not start dev server.");
-        return;
-      }
-      setPort(String(data.port ?? effectivePort));
-      setDevInfo(`Started: ${data.command}`);
-      setUrl(data.url);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not start dev server.");
-    } finally {
-      setStarting(false);
-    }
-  }
-
   async function resolve() {
     setResolving(true);
-    setError("");
     try {
       const data = await api<{ url?: string }>(
         `/api/sessions/${sessionId}/preview?port=${encodeURIComponent(effectivePort)}&path=${encodeURIComponent(path || "/")}`,
@@ -164,11 +126,6 @@ export default function PreviewTab({
           </a>
         </div>
       )}
-      {devInfo && (
-        <p className="truncate border-b border-border px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
-          {devInfo}
-        </p>
-      )}
       {url ? (
         <>
           <iframe
@@ -187,7 +144,7 @@ export default function PreviewTab({
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <p className="text-sm font-medium">No preview loaded</p>
           <p className="max-w-64 text-[13px] text-muted-foreground">
-            Start a dev server in the terminal, via the agent, or with Auto-start, then open the
+            Start a dev server in the terminal, via the agent, or with Run dev, then open the
             port above. The preview appears only once something actually serves that port.
           </p>
         </div>

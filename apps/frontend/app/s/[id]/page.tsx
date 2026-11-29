@@ -19,7 +19,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { usePanelPrefs } from "./panel-prefs";
-import { api, ApiError } from "@/lib/api";
+import { API, api, ApiError } from "@/lib/api";
 import DevRunButton from "./dev-run-button";
 import SessionInfo from "./session-info";
 import ChatComposer from "@/components/chat/composer";
@@ -44,7 +44,13 @@ const SessionPanel = dynamic(() => import("./session-panel"), {
   ssr: false,
   loading: () => <aside className="hidden w-[min(30vw,480px)] shrink-0 md:block" />,
 });
-import { API, isWorking, type ChatMessage, type SessionDetail, type SessionStatus } from "./lib";
+import {
+  downloadPatch,
+  PROVISIONING_SANDBOX,
+  type ChatMessage,
+  type SessionDetail,
+  type SessionStatus,
+} from "./lib";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Attachment01Icon } from "@hugeicons/core-free-icons";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
@@ -175,11 +181,14 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const [prefs, setPrefs] = usePanelPrefs();
 
   const refresh = useCallback(async (
-    id: string,
-    includeMessages: boolean,
-    showLoading = false,
-    signal?: AbortSignal,
+    { includeMessages = true, showLoading = false, signal }: {
+      includeMessages?: boolean;
+      showLoading?: boolean;
+      signal?: AbortSignal;
+    } = {},
   ) => {
+    const id = sessionId;
+    if (currentSession.current !== id) return;
     if (showLoading) setLoading(true);
     try {
       const statusRequest = api<SessionStatus>(`/api/sessions/${id}/status`, { signal });
@@ -193,7 +202,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
           : Promise.resolve([]),
       ]);
 
-      if (signal?.aborted || currentSession.current !== id) return null;
+      if (signal?.aborted || currentSession.current !== id) return;
       if (detailResult.status === "fulfilled") setDetail(detailResult.value);
       if (statusResult.status === "fulfilled") setStatus(statusResult.value);
       if (messagesResult.status === "fulfilled" && includeMessages) {
@@ -208,17 +217,18 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       } else {
         setLoadError(null);
       }
-      return detailResult.status === "fulfilled" ? detailResult.value : null;
     } finally {
-      if (showLoading && currentSession.current === id) setLoading(false);
+      if (showLoading && !signal?.aborted && currentSession.current === id) setLoading(false);
     }
-  }, []);
+  }, [sessionId]);
 
   useEffect(() => {
     try {
       window.localStorage.setItem("opendevin:selected-session", sessionId);
     } catch {}
-    void refresh(sessionId, true, true);
+    const controller = new AbortController();
+    void refresh({ showLoading: true, signal: controller.signal });
+    return () => controller.abort();
   }, [sessionId, refresh]);
 
   const sandboxStatus = status?.sandboxStatus ?? detail?.sandboxStatus ?? "pending";
@@ -232,17 +242,18 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const activeAgent = agentStatus === "running" || lifecycle?.activeTurn === true;
   const agentQueued = agentStatus === "queued";
   const agentBusy = activeAgent || agentQueued;
-  const busy = isWorking(agentStatus, sandboxStatus, lifecycle?.agent) || sending;
+  const shouldPoll =
+    agentStatus === "running" || agentQueued || PROVISIONING_SANDBOX.has(sandboxStatus) || sending;
 
   useEffect(() => {
-    if (!sessionId || !busy) return;
+    if (!shouldPoll) return;
     const controller = new AbortController();
     let refreshing = false;
     const timer = setInterval(async () => {
       if (refreshing) return;
       refreshing = true;
       try {
-        await refresh(sessionId, !sending, false, controller.signal);
+        await refresh({ includeMessages: !sending, signal: controller.signal });
       } finally {
         refreshing = false;
       }
@@ -251,7 +262,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       clearInterval(timer);
       controller.abort();
     };
-  }, [sessionId, busy, sending, refresh]);
+  }, [shouldPoll, sending, refresh]);
 
   async function reconnect(confirmReplace = false) {
     if (!sessionId || reconnecting) return;
@@ -274,7 +285,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       } else if (result.reattached) {
         toast.success("Reconnected to the existing sandbox.");
       }
-      await refresh(sessionId, false);
+      await refresh({ includeMessages: false });
     } catch (error) {
       if (
         error instanceof ApiError &&
@@ -310,14 +321,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         toast.info("No recovery patch is available for this session.");
         return;
       }
-      const url = URL.createObjectURL(new Blob([result.diff], { type: "text/x-patch" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `session-${sessionId.slice(-8)}-recovery.patch`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadPatch(result.diff, `session-${sessionId.slice(-8)}-recovery.patch`);
     } catch (error) {
       toast.error(
         error instanceof ApiError ? error.message : "Could not download the recovery patch.",
@@ -371,7 +375,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         toast.error(err instanceof Error ? err.message : "Couldn't reach the agent. Try again.");
       }
     } finally {
-      await refresh(sessionId, true);
+      await refresh();
       setLiveMessages([]);
       setSending(false);
     }
@@ -384,7 +388,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       void api(`/api/sessions/${sessionId}/stop`, {
         method: "POST",
       })
-        .then(() => refresh(sessionId, true))
+        .then(() => refresh())
         .catch(() => undefined);
     }
   }
@@ -399,7 +403,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
     setKilling(true);
     try {
       await api(`/api/sessions/${sessionId}/kill`, { method: "POST" });
-      await refresh(sessionId, false);
+      await refresh({ includeMessages: false });
     } catch {
       toast.error("Could not kill sandbox: the server is unreachable.");
     } finally {
@@ -426,11 +430,15 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
     }
   }
 
-  function send() {
-    void sendMessage(input);
-  }
-
   const ready = provisioningPhase === "ready" && (status?.sandboxAvailable ?? false);
+  let composerLoadingMessage: string | undefined;
+  if (loading && !detail && !status) {
+    composerLoadingMessage = "Loading session…";
+  } else if (reconnecting || (!loadError && PROVISIONING_SANDBOX.has(provisioningPhase))) {
+    composerLoadingMessage = "Sandbox is waking up…";
+  } else if (ready && agentQueued) {
+    composerLoadingMessage = "Agent is waking up…";
+  }
   const chatDisabled = !ready || sending || agentBusy || reconnecting;
   const sessionNotFound = isNotFoundError(loadError);
   const latestMessage = messages.at(-1);
@@ -458,18 +466,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const suggestions =
     latestMessage?.role === "assistant" ? parseSuggestions(latestMessage.content) : [];
 
-  if (loading && !detail && !status) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-background p-6">
-        <div className="absolute left-3 top-3">
-          <SidebarTrigger className="md:hidden" />
-        </div>
-        <p className="text-sm text-muted-foreground">Loading session…</p>
-      </main>
-    );
-  }
-
-  if (loadError && !detail) {
+  if (loadError && !detail && !loading) {
     return (
       <main className="relative flex min-h-screen items-center justify-center bg-background p-6">
         <div className="absolute left-3 top-3">
@@ -488,7 +485,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               sessionNotFound
                 ? undefined
                 : () => {
-                    void refresh(sessionId, true, true);
+                    void refresh({ showLoading: true });
                   }
             }
           />
@@ -603,13 +600,16 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
             {(activeAgent || sending) && visibleLiveMessages.at(-1)?.role !== "assistant" && (
               <Reasoning running />
             )}
-            {messages.length === 0 && visibleLiveMessages.length === 0 && !activeAgent && !sending && (
-              <p className="my-auto py-12 text-center text-sm text-muted-foreground">
-                {ready
-                  ? "Send a message to start working with the agent."
-                  : "Your workspace is being prepared. Chat will be available when it is ready."}
-              </p>
-            )}
+            {ready &&
+              !composerLoadingMessage &&
+              messages.length === 0 &&
+              visibleLiveMessages.length === 0 &&
+              !activeAgent &&
+              !sending && (
+                <p className="my-auto py-12 text-center text-sm text-muted-foreground">
+                  Send a message to start working with the agent.
+                </p>
+              )}
           </Conversation>
           <div className="z-20 w-full shrink-0 px-4 pb-4 pt-2">
             <ChatComposer
@@ -628,9 +628,10 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
               }
               value={input}
               onValueChange={setInput}
-              onSubmit={send}
+              onSubmit={() => void sendMessage(input)}
               onStop={stop}
               busy={sending || activeAgent}
+              loadingMessage={composerLoadingMessage}
               disabled={chatDisabled || !draftReady}
               canSend={Boolean(input.trim()) || attachments.length > 0 || skills.length > 0}
               placeholder="Tell the agent what to do…"
@@ -718,7 +719,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
             />
           }
           onReconnect={() => void reconnect()}
-          onCommitted={() => void refresh(sessionId, false)}
+          onCommitted={() => void refresh({ includeMessages: false })}
           defaultPort={status?.devPort}
         />
       </div>

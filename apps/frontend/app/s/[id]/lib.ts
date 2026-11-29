@@ -1,5 +1,4 @@
 import type { ToolActivity } from "@/components/ai-elements/activity";
-export { API } from "@/lib/api";
 
 export type ProvisioningPhase =
   | "pending"
@@ -67,27 +66,17 @@ export type ChatMessage = {
   createdAt: string;
 };
 
-export type SidebarSession = {
-  id: string;
-  title: string;
-  status: string;
-  sandboxStatus: string;
-  branch: string;
-  updatedAt: string;
-  projectId: string;
-  project: { id: string; repo: string };
-};
-
 export const PROVISIONING_SANDBOX = new Set(["pending", "creating", "cloning", "setting-up"]);
 
-export function isWorking(status: string, sandboxStatus: string, agent?: AgentPhase) {
-  return (
-    status === "running" ||
-    status === "queued" ||
-    agent === "running" ||
-    agent === "queued" ||
-    PROVISIONING_SANDBOX.has(sandboxStatus)
-  );
+export function downloadPatch(diff: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([diff], { type: "text/x-patch" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function formatDate(value: string) {

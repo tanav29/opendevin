@@ -33,7 +33,7 @@ const prefListeners = new Set<() => void>();
 let cachedRaw: string | null | undefined;
 let cachedPrefs: PanelPrefs = DEFAULT_PREFS;
 
-export function getPanelPrefsSnapshot(): PanelPrefs {
+function getPanelPrefsSnapshot(): PanelPrefs {
   if (typeof window === "undefined") return DEFAULT_PREFS;
   const raw = window.localStorage.getItem(PANEL_KEY);
   if (raw !== cachedRaw) {
@@ -43,11 +43,11 @@ export function getPanelPrefsSnapshot(): PanelPrefs {
   return cachedPrefs;
 }
 
-export function getPanelPrefsServerSnapshot() {
+function getPanelPrefsServerSnapshot() {
   return DEFAULT_PREFS;
 }
 
-export function subscribePanelPrefs(listener: () => void) {
+function subscribePanelPrefs(listener: () => void) {
   prefListeners.add(listener);
   const onStorage = () => listener();
   window.addEventListener("storage", onStorage);
@@ -57,7 +57,7 @@ export function subscribePanelPrefs(listener: () => void) {
   };
 }
 
-export function savePanelPrefs(next: PanelPrefs) {
+function savePanelPrefs(next: PanelPrefs) {
   try {
     window.localStorage.setItem(PANEL_KEY, JSON.stringify(next));
   } catch {

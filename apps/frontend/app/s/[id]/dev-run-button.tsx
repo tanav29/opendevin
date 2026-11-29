@@ -33,9 +33,8 @@ export default function DevRunButton({
   async function run() {
     if (!sessionId || starting || !sandboxReady) return;
     setStarting(true);
-    onError("");
     try {
-      const data = await api<{ url?: string; command?: string; port?: number }>(
+      const data = await api<{ url?: string; port?: number }>(
         `/api/sessions/${sessionId}/devserver`,
         { method: "POST", body: JSON.stringify({}) },
         90_000,
@@ -44,8 +43,8 @@ export default function DevRunButton({
         onError("Could not start dev server.");
         return;
       }
-      onOpened();
       emitPreview(sessionId, data.url, data.port ?? port);
+      onOpened();
     } catch (error) {
       onError(
         error instanceof ApiError
