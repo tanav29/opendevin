@@ -20,17 +20,16 @@ export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 
 // emulate.config.yaml selects each stage by the tools exposed to the model.
 const EMULATED_TOOL_STAGES = [
-  ["run_command", "updatePlan"],
-  ["write_file"],
+  ["runCommand"],
+  ["writeFile", "updatePlan"],
   [
-    "list_files",
-    "read_file",
-    "read_files",
-    "edit_file",
-    "search",
+    "listFiles",
+    "readFile",
+    "editFile",
+    "grep",
     "shareFile",
-    "web_search",
-    "web_fetch",
+    "runCommand",
+    "webSearch",
   ],
   ["updatePlan", "ask_user"],
 ];

@@ -39,4 +39,4 @@ app.listen(env.PORT, () => {
   console.log("OD Backend runnning on " + env.PORT);
 });
 
-export default app;
+// export default app;

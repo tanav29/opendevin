@@ -32,7 +32,7 @@ export const MAX_UNTRACKED_FILES = 100;
 export const model =
   env.NODE_ENV == "test"
     ? createOpenAI({
-        baseURL: "http://127.0.0.1:4014/v1",
+        baseURL: "http://127.0.0.1:4000/v1",
         apiKey: "test",
       }).chat(env.MODEL)
     : createOpenRouter({ apiKey: env.OPENROUTER_API_KEY }).chat(env.MODEL);

@@ -2,19 +2,19 @@ ai:
   timing: { ttftMs: 200, chunkDelayMs: 30 }
   rules:
     - id: chat-error
-      match: { stream: true, textContains: "emulate:error", tool: write_file }
+      match: { stream: true, textContains: "emulate:error", tool: runCommand }
       error: { status: 400, message: "Emulate injected a chat error." }
 
     - id: chat-stop
-      match: { stream: true, textContains: "emulate:stop", tool: write_file }
+      match: { stream: true, textContains: "emulate:stop", tool: runCommand }
       timing: { ttftMs: 15000 }
       reply:
         - { type: text, text: "Emulate finished the delayed reply." }
 
     - id: chat-write
-      match: { stream: true, tool: write_file, hasToolResult: false }
+      match: { stream: true, tool: writeFile }
       reply:
-        - { type: text, text: "I’ll set up sample files and check the workspace tools." }
+        - { type: text, text: "Iâ€™ll set up sample files and check the workspace tools." }
         - type: tool_call
           name: updatePlan
           arguments:
@@ -24,57 +24,54 @@ ai:
               - { title: Exercise workspace tools, status: pending }
               - { title: Collect tool results, status: pending }
         - type: tool_call
-          name: write_file
+          name: writeFile
           arguments: { path: .opendevin-emulate/report.md, content: "# Emulate report\n\nSample report for download.\n" }
         - type: tool_call
-          name: write_file
+          name: writeFile
           arguments: { path: .opendevin-emulate/notes.txt, content: "Sample notes.\n" }
         - type: tool_call
-          name: write_file
+          name: writeFile
           arguments: { path: .opendevin-emulate/status.txt, content: "Status: draft\n" }
 
     - id: chat-inspect
-      match: { stream: true, tool: read_files, hasToolResult: true }
+      match: { stream: true, tool: readFile }
       reply:
-        - { type: text, text: "The fixtures are written. I’ll exercise file reads, editing, search, downloads, and the web tools." }
+        - { type: text, text: "The fixtures are written. Iâ€™ll exercise file reads, editing, search, downloads, and the web tools." }
         - type: tool_call
-          name: run_command
+          name: runCommand
           arguments:
             command: "test -f .opendevin-emulate/report.md && printf 'Fixture directory ready\\n' && sleep 1 && printf 'Setup complete\\n'"
         - type: tool_call
-          name: run_command
+          name: runCommand
           arguments:
             command: "printf 'Intentional sample failure\\n' >&2; exit 1"
         - type: tool_call
-          name: list_files
+          name: listFiles
           arguments: { path: .opendevin-emulate, pattern: "*" }
         - type: tool_call
-          name: read_file
+          name: readFile
           arguments: { path: .opendevin-emulate/report.md }
         - type: tool_call
-          name: read_file
+          name: readFile
           arguments: { path: .opendevin-emulate/missing.txt }
         - type: tool_call
-          name: read_files
-          arguments:
-            files:
-              - { path: .opendevin-emulate/report.md }
-              - { path: .opendevin-emulate/notes.txt }
-        - type: tool_call
-          name: edit_file
+          name: editFile
           arguments: { path: .opendevin-emulate/status.txt, old_string: "Status: draft", new_string: "Status: reviewed" }
         - type: tool_call
-          name: search
+          name: grep
           arguments: { dir: .opendevin-emulate, glob: "*.md", pattern: Sample }
         - type: tool_call
           name: shareFile
           arguments: { path: .opendevin-emulate/report.md }
         - type: tool_call
-          name: web_search
-          arguments: { query: "IANA example domains", limit: 2 }
-        - type: tool_call
-          name: web_fetch
-          arguments: { url: "https://example.com/" }
+          name: webSearch
+          arguments: { query: "IANA example domains" }
+
+    - id: chat-setup
+      match: { stream: true, tool: runCommand }
+      reply:
+        - { type: text, text: "Preparing the sample workspace." }
+        - { type: tool_call, name: runCommand, arguments: { command: "mkdir -p .opendevin-emulate" } }
 
     - id: chat-question
       match: { stream: true, textContains: "emulate:question", tool: ask_user, hasToolResult: true }
@@ -121,7 +118,7 @@ ai:
       match: { stream: true, hasToolResult: true }
       variants:
         - reply:
-            - { type: text, text: "## Workspace walkthrough\n\nHere’s a sample summary from Emulate.\n\n" }
+            - { type: text, text: "## Workspace walkthrough\n\nHereâ€™s a sample summary from Emulate.\n\n" }
             - &report
               type: text
               text: |-

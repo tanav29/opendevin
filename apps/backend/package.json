@@ -4,6 +4,7 @@
   "scripts": {
     "postinstall": "prisma generate",
     "dev": "tsx watch src/index.ts",
+    "emulate": "pnpm dlx emulate@0.15.0 start --service ai --port 4000 --seed emulate.config.yaml",
     "build": "prisma generate && tsc",
     "db:generate": "prisma generate",
     "start": "node dist/index.js",
