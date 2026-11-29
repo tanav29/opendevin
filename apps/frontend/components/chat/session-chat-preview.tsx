@@ -306,7 +306,7 @@ export default function SessionChatPreview({
       <header className="absolute inset-x-0 top-0 z-20 flex h-12 items-center justify-between gap-3 border-b bg-sidebar px-2 sm:px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Link
-            href="/"
+            href="/home"
             aria-label="Back to project"
             className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

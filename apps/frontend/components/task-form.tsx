@@ -49,7 +49,9 @@ function matchProject(projects: TaskFormProject[], repo: GithubRepo) {
       .replace(/\.git$/i, "")
       .toLowerCase();
   const repoUrls = new Set([repo.htmlUrl, repo.cloneUrl].map(normalize));
-  return projects.find((project) => repoUrls.has(normalize(project.repo))) ?? null;
+  return (
+    projects.find((project) => repoUrls.has(normalize(project.repo))) ?? null
+  );
 }
 
 export default function TaskForm({
@@ -62,7 +64,9 @@ export default function TaskForm({
   const router = useRouter();
   const [repoSearch, setRepoSearch] = useState("");
   const [selectedRepo, setSelectedRepo] = useState<GithubRepo | null>(null);
-  const [resolvedProjectId, setResolvedProjectId] = useState(initialProjectId || "");
+  const [resolvedProjectId, setResolvedProjectId] = useState(
+    initialProjectId || "",
+  );
   const [resolving, setResolving] = useState(false);
   const [prompt, setPrompt, draftReady] = useComposerDraft(
     initialProjectId ? `new-task:${initialProjectId}` : "new-task",
@@ -126,7 +130,9 @@ export default function TaskForm({
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     } catch (e) {
       if (selectionId === repoSelectionRef.current) {
-        toast.error(e instanceof Error ? e.message : "Could not create workspace");
+        toast.error(
+          e instanceof Error ? e.message : "Could not create workspace",
+        );
       }
     } finally {
       if (selectionId === repoSelectionRef.current) setResolving(false);
@@ -157,7 +163,9 @@ export default function TaskForm({
     } catch (error) {
       if (selectionId === repoSelectionRef.current) {
         setBranch("");
-        toast.error(error instanceof Error ? error.message : "Could not create workspace");
+        toast.error(
+          error instanceof Error ? error.message : "Could not create workspace",
+        );
       }
     } finally {
       if (selectionId === repoSelectionRef.current) setResolving(false);
@@ -176,12 +184,16 @@ export default function TaskForm({
   });
   const issuesQuery = useQuery({
     queryKey: ["task-form-issues", activeProjectId],
-    queryFn: () => api<{ issues: GithubIssue[] }>(`/api/projects/${activeProjectId}/issues`),
+    queryFn: () =>
+      api<{ issues: GithubIssue[] }>(`/api/projects/${activeProjectId}/issues`),
     enabled: Boolean(activeProjectId),
     retry: false,
     staleTime: 30_000,
   });
-  const branches = useMemo(() => branchesQuery.data?.branches ?? [], [branchesQuery.data]);
+  const branches = useMemo(
+    () => branchesQuery.data?.branches ?? [],
+    [branchesQuery.data],
+  );
   const defaultBranch = branchesQuery.data?.defaultBranch ?? "";
 
   useEffect(() => {
@@ -195,34 +207,52 @@ export default function TaskForm({
   const branchToCreate = branchSearch.trim();
   const canCreateBranch =
     branchToCreate.length > 0 &&
-    !branches.some((item) => item.toLowerCase() === branchToCreate.toLowerCase());
+    !branches.some(
+      (item) => item.toLowerCase() === branchToCreate.toLowerCase(),
+    );
 
   const branchEnabled = Boolean(activeProjectId) && !resolving;
   const issues = issuesQuery.data?.issues ?? [];
   const filteredIssues = issues.filter((item) =>
-    `${item.number} ${item.title}`.toLowerCase().includes(issueSearch.trim().toLowerCase()),
+    `${item.number} ${item.title}`
+      .toLowerCase()
+      .includes(issueSearch.trim().toLowerCase()),
   );
 
   async function runTask(event: FormEvent) {
     event.preventDefault();
-    if (!prompt.trim() || !activeProjectId || !branch.trim() || creating || submittedRef.current)
+    if (
+      !prompt.trim() ||
+      !activeProjectId ||
+      !branch.trim() ||
+      creating ||
+      submittedRef.current
+    )
       return;
     submittedRef.current = true;
     setCreating(true);
     let created: { id: string };
     try {
-      created = await api<{ id: string }>(`/api/projects/${activeProjectId}/sessions`, {
-        method: "POST",
-        body: JSON.stringify({
-          message: issue ? `${prompt.trim()}\n\nRelated issue: ${issue.htmlUrl}` : prompt.trim(),
-          branch: branch.trim(),
-        }),
-      });
-      if (!created.id) throw new Error("The server did not return a session ID.");
+      created = await api<{ id: string }>(
+        `/api/projects/${activeProjectId}/sessions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            message: issue
+              ? `${prompt.trim()}\n\nRelated issue: ${issue.htmlUrl}`
+              : prompt.trim(),
+            branch: branch.trim(),
+          }),
+        },
+      );
+      if (!created.id)
+        throw new Error("The server did not return a session ID.");
     } catch (error) {
       submittedRef.current = false;
       setCreating(false);
-      toast.error(error instanceof Error ? error.message : "Could not create session");
+      toast.error(
+        error instanceof Error ? error.message : "Could not create session",
+      );
       return;
     }
     toast.success("Task started");
@@ -230,9 +260,9 @@ export default function TaskForm({
     // Keep the action locked while the client-side transition starts. A
     // failed API call is the only path that re-enables submission.
     try {
-      router.push(`/s/${created.id}`);
+      router.push(`/home/s/${created.id}`);
       window.setTimeout(() => {
-        if (window.location.pathname === `/s/${created.id}`) return;
+        if (window.location.pathname === `/home/s/${created.id}`) return;
         submittedRef.current = false;
         setCreating(false);
         toast.error(
@@ -242,7 +272,11 @@ export default function TaskForm({
     } catch (error) {
       submittedRef.current = false;
       setCreating(false);
-      toast.error(error instanceof Error ? error.message : "Could not open the new session");
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not open the new session",
+      );
       return;
     }
     void Promise.all([
@@ -256,11 +290,14 @@ export default function TaskForm({
     <form onSubmit={runTask} className="relative space-y-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-muted-foreground">
         <span>
-          Repository: <span className="font-medium text-foreground">{repositoryLabel}</span>
+          Repository:{" "}
+          <span className="font-medium text-foreground">{repositoryLabel}</span>
         </span>
         <span>
           Source branch:{" "}
-          <span className="font-mono font-medium text-foreground">{sourceBranchLabel}</span>
+          <span className="font-mono font-medium text-foreground">
+            {sourceBranchLabel}
+          </span>
         </span>
       </div>
       <div className="relative">
@@ -271,7 +308,7 @@ export default function TaskForm({
           placeholder={placeholder}
           rows={4}
           autoFocus={autoFocus}
-          className={`min-h-32 resize-none p-4 pb-14 squircle rounded-[2rem]`}
+          className={`min-h-32 resize-none p-4 pb-14 rounded-xl`}
           onKeyDown={(e) => {
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter") void runTask(e);
           }}
@@ -295,8 +332,7 @@ export default function TaskForm({
                 }
                 const repo = repos.find((r) => String(r.id) === v) ?? null;
                 if (repo) void handleRepoSelect(repo);
-              }}
-            >
+              }}>
               <SelectTrigger className="text-xs w-auto border-0 bg-transparent!">
                 <IconBrandGithub className="size-3.5 shrink-0 text-muted-foreground" />
                 <SelectValue placeholder="Select repo">
@@ -354,11 +390,12 @@ export default function TaskForm({
               }
               setBranch(value);
               setBranchSearch("");
-            }}
-          >
+            }}>
             <SelectTrigger className="h-8 bg-transparent w-auto max-w-44 border-0 text-xs bg-transparent!">
               <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-              <SelectValue placeholder={resolving ? "Creating workspace…" : "Branch"} />
+              <SelectValue
+                placeholder={resolving ? "Creating workspace…" : "Branch"}
+              />
             </SelectTrigger>
             <SelectContent>
               <div className="" onKeyDown={(e) => e.stopPropagation()}>
@@ -377,14 +414,15 @@ export default function TaskForm({
                 </div>
               ) : branchesQuery.isError ? (
                 <div className="px-2 py-4 text-center text-xs text-muted-foreground">
-                  Couldn&apos;t load branches. Enter a name to create a source branch.
+                  Couldn&apos;t load branches. Enter a name to create a source
+                  branch.
                 </div>
               ) : (
                 <>
                   {branch &&
-                    !branches.some((item) => item.toLowerCase() === branch.toLowerCase()) && (
-                      <SelectItem value={branch}>{branch}</SelectItem>
-                    )}
+                    !branches.some(
+                      (item) => item.toLowerCase() === branch.toLowerCase(),
+                    ) && <SelectItem value={branch}>{branch}</SelectItem>}
                   {filteredBranches.map((item) => (
                     <SelectItem key={item} value={item}>
                       {item}
@@ -409,11 +447,12 @@ export default function TaskForm({
             value={issue ? String(issue.number) : ""}
             disabled={!branchEnabled}
             onValueChange={(value: string | null) => {
-              const selected = issues.find((item) => String(item.number) === value);
+              const selected = issues.find(
+                (item) => String(item.number) === value,
+              );
               setIssue(selected ?? null);
               setIssueSearch("");
-            }}
-          >
+            }}>
             <SelectTrigger className="h-8 w-auto max-w-44 border-0 text-xs bg-transparent!">
               <span className="flex min-w-0 items-center gap-1.5">
                 <CircleDot className="size-3 shrink-0 text-muted-foreground" />
@@ -456,9 +495,14 @@ export default function TaskForm({
 
         <Button
           type="submit"
-          disabled={creating || resolving || !prompt.trim() || !activeProjectId || !branch.trim()}
-          size="icon-sm"
-        >
+          disabled={
+            creating ||
+            resolving ||
+            !prompt.trim() ||
+            !activeProjectId ||
+            !branch.trim()
+          }
+          size="icon-sm">
           {creating ? <Loader2 className="animate-spin" /> : <ArrowUp />}
         </Button>
       </div>

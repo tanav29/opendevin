@@ -116,7 +116,7 @@ export default function NewProjectForm({ onClose }: { onClose?: () => void }) {
       const data = await createProjectMutation.mutateAsync({
         repo: repo.trim(),
       });
-      window.location.href = `/p/${data.id}`;
+      window.location.href = `/home/p/${data.id}`;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not reach the server.");
       setCreating(false);
@@ -211,7 +211,7 @@ export default function NewProjectForm({ onClose }: { onClose?: () => void }) {
                     <Button
                       size="sm"
                       className="mt-3"
-                      onClick={() => (window.location.href = "/login")}
+                      onClick={() => (window.location.href = "/home/login")}
                     >
                       <IconBrandGithub className="size-4" /> Continue with GitHub
                     </Button>

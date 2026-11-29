@@ -34,7 +34,7 @@ export default function Settings() {
           title="Settings"
           icon={<IconSettings className="size-4" />}
           actions={
-            <Button variant="ghost" size="sm" onClick={() => (window.location.href = "/")}>
+            <Button variant="ghost" size="sm" onClick={() => (window.location.href = "/home")}>
               <IconArrowLeft className="size-4" /> Dashboard
             </Button>
           }
@@ -57,7 +57,7 @@ export default function Settings() {
               <div className="flex w-full items-center justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">You are signed out.</span>
                 <Link
-                  href="/login"
+                  href="/home/login"
                   className="inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-[0.8rem] font-medium hover:bg-muted"
                 >
                   Sign in

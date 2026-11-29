@@ -191,7 +191,7 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
     setDeleting(true);
     try {
       await api(`/api/projects/${projectId}`, { method: "DELETE" });
-      window.location.href = "/";
+      window.location.href = "/home";
     } catch {
       toast.error("Could not delete project.");
       setDeleting(false);
@@ -245,7 +245,7 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
             icon={<IconFolder className="size-4" />}
             title="Project not found"
             description="It may have been deleted or you don't have access."
-            action={{ label: "Back to dashboard", onClick: () => (window.location.href = "/") }}
+            action={{ label: "Back to dashboard", onClick: () => (window.location.href = "/home") }}
           />
         </PageContainer>
       </PageShell>
@@ -452,7 +452,7 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
                   {sessions.map((session) => (
                     <SessionSummary
                       key={session.id}
-                      href={`/s/${session.id}`}
+                      href={`/home/s/${session.id}`}
                       showRepo
                       session={{ ...session, repo: project.repo }}
                     />

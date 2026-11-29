@@ -53,7 +53,7 @@ export function ExpandedSettings({ userId }: { userId: string }) {
         method: "POST",
         body: JSON.stringify({
           provider: "github",
-          callbackURL: window.location.origin + "/settings",
+          callbackURL: window.location.origin + "/home/settings",
         }),
       }),
     onSuccess: (data) => {

@@ -13,7 +13,7 @@ export default function Login() {
     mutationFn: () =>
       api<{ url?: string }>("/api/auth/sign-in/social", {
         method: "POST",
-        body: JSON.stringify({ provider: "github", callbackURL: window.location.origin }),
+        body: JSON.stringify({ provider: "github", callbackURL: new URL("/home", window.location.origin).href }),
       }),
     onSuccess: (data) => {
       if (data.url) window.location.href = data.url;
@@ -21,7 +21,7 @@ export default function Login() {
   });
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-background px-4 py-10">
+    <main className="flex min-h-svh items-center justify-center bg-background px-4 py-10">
       <div className="w-full max-w-md">
         <Link
           href="/"

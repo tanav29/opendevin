@@ -48,7 +48,7 @@ function AppShellContent({
 }) {
   const [mounted, setMounted] = useState(false);
   const pathname = usePathname();
-  const isChatPreview = pathname === "/s/test" || pathname.startsWith("/test/");
+  const isChatPreview = pathname === "/home/s/test" || pathname.startsWith("/home/test/");
 
   useEffect(() => setMounted(true), []);
 

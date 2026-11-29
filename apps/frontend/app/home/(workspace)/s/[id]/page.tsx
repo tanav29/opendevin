@@ -423,7 +423,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       await api(`/api/sessions/${sessionId}`, {
         method: "DELETE",
       });
-      window.location.href = detail ? `/p/${detail.projectId}` : "/";
+      window.location.href = detail ? `/home/p/${detail.projectId}` : "/home";
     } catch {
       toast.error("Could not delete session: the server is unreachable.");
       setDeleting(false);
@@ -489,7 +489,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
                   }
             }
           />
-          <Button variant="ghost" size="sm" onClick={() => (window.location.href = "/")}>
+          <Button variant="ghost" size="sm" onClick={() => (window.location.href = "/home")}>
             <IconArrowLeft /> Back to dashboard
           </Button>
         </div>
@@ -506,7 +506,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
             variant="ghost"
             size="icon-sm"
             aria-label="Back to project"
-            onClick={() => (window.location.href = detail ? `/p/${detail.projectId}` : "/")}
+            onClick={() => (window.location.href = detail ? `/home/p/${detail.projectId}` : "/home")}
           >
             <IconArrowLeft />
           </Button>
