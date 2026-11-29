@@ -2,6 +2,7 @@ import { pipeline } from "node:stream/promises";
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
+import { chatMessage, updateMessageList } from "../db/message-list.ts";
 import {
   failAgentTurn,
   checkAgentModel,
@@ -16,6 +17,7 @@ import {
 } from "../lib/workspace.ts";
 import { env, LIMITS, WORKSPACE_PATH } from "../config.ts";
 import {
+  HttpError,
   ownedSession,
   routeParam,
   scheduleBackgroundTask,
@@ -115,50 +117,34 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     }
     liveReply = reply;
     let modelHistory = await loadToolLog(session.id);
-    if (questionAnswer) {
-      const latest = await prisma.message.findFirst({
-        where: { sessionId: session.id },
-        orderBy: { createdAt: "desc" },
-      });
-      const answered =
-        latest &&
-        latest.id === questionAnswer.messageId &&
-        latest.role === "assistant"
-          ? answerQuestionnaire(latest.content, modelHistory, prompt)
-          : null;
-      if (!answered) {
-        return res.status(409).json({
-          error: "This questionnaire is no longer waiting for an answer.",
-        });
+    // Save the prompt or questionnaire answer before connecting to the sandbox.
+    await updateMessageList(session.id, (messages) => {
+      let toolLog: string | undefined;
+      if (questionAnswer) {
+        const latest = messages.at(-1);
+        const answered =
+          latest?.id === questionAnswer.messageId && latest.role === "assistant"
+            ? answerQuestionnaire(latest.content, modelHistory, prompt)
+            : null;
+        if (!latest || !answered)
+          throw new HttpError(
+            409,
+            "This questionnaire is no longer waiting for an answer.",
+          );
+        if (!answered.modelHistory) throw new HttpError(400, answered.error);
+        latest.content = answered.content;
+        modelHistory = answered.modelHistory;
+        toolLog = JSON.stringify(modelHistory);
+      } else {
+        messages.push(chatMessage(session.id, "user", prompt));
+        modelHistory.push({ role: "user", content: prompt });
       }
-      if (!answered.modelHistory)
-        return res.status(400).json({ error: answered.error });
-      modelHistory = answered.modelHistory;
-      await prisma.$transaction([
-        prisma.message.update({
-          where: { id: latest!.id },
-          data: { content: answered.content },
-        }),
-        prisma.projectSession.update({
-          where: { id: session.id },
-          data: { toolLog: JSON.stringify(modelHistory) },
-        }),
-      ]);
-    } else {
-      modelHistory.push({ role: "user", content: prompt });
-      await prisma.message.create({
-        data: { sessionId: session.id, role: "user", content: prompt },
-      });
-    }
-    // Persist the user's message and mark the turn running before any network
-    // work, so a hung sandbox connect can't swallow the prompt.
-    await prisma.projectSession.update({
-      where: { id: session.id },
-      data: {
+      return {
         status: "running",
         model: modelId,
         lastError: null,
-      },
+        toolLog,
+      };
     });
 
     const secrets = Object.values(projectEnvVars(session.project.envVars));
@@ -203,7 +189,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       execute: async ({ writer }) => {
         try {
           const id = crypto.randomUUID();
-          writer.write({ type: "start" });
+          writer.write({ type: "start", messageId: reply.id });
           writer.write({ type: "text-start", id });
           await runAgentTurn(
             {
@@ -247,6 +233,8 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       await agentSettled.promise;
     }
   } catch (error) {
+    if (error instanceof HttpError && !res.headersSent)
+      return res.status(error.status).json({ error: error.message });
     const message = await failTurn(error);
     if (!res.headersSent) {
       return res

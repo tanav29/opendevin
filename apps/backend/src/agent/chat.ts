@@ -1,4 +1,9 @@
 import { type ModelMessage, type TextStreamPart, type ToolSet } from "ai";
+import {
+  chatMessage,
+  readMessageList,
+  updateMessageList,
+} from "../db/message-list.ts";
 import { prisma } from "../db/prisma.ts";
 import {
   loadToolLog,
@@ -405,19 +410,11 @@ export async function runAgentTurn(
   );
   await snapshotWorkspaceDiff(sessionId);
   controller.signal.throwIfAborted();
-  await prisma.$transaction([
-    prisma.message.create({
-      data: { id: reply.id, sessionId, role: "assistant", content },
-    }),
-    prisma.projectSession.update({
-      where: { id: sessionId },
-      data: {
-        status: "idle",
-        toolLog,
-        ...turnExtras(turn.planJson, turn.usage),
-      },
-    }),
-  ]);
+  await updateMessageList(sessionId, (messages) => {
+    controller.signal.throwIfAborted();
+    messages.push(chatMessage(sessionId, "assistant", content, reply.id));
+    return { status: "idle", toolLog, ...turnExtras(turn.planJson, turn.usage) };
+  });
 }
 
 export function stopAgentTurn(sessionId: string): boolean {
@@ -458,19 +455,19 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
   let controller: AbortController | null = null;
   let liveReply: LiveReplyWriter | null = null;
   try {
+    controller = claimAgentTurn(sessionId, "initial");
+    if (!controller) return;
+    liveReply = await openLiveReply(sessionId, "initial", controller);
+    if (!liveReply) return;
     const session = await prisma.projectSession.findUnique({
       where: { id: sessionId },
-      include: {
-        project: true,
-        messages: {
-          where: { role: "assistant" },
-          select: { id: true },
-          take: 1,
-        },
-      },
+      include: { project: true },
+      omit: { messageList: false },
     });
     if (!session || session.sandboxStatus !== "ready") return;
-    if (session.messages.length) return;
+    if (
+      readMessageList(session.messageList).some((message) => message.role === "assistant")
+    ) return;
 
     const modelId = session.model || env.MODEL;
     if (await checkAgentModel(sessionId, modelId)) return;
@@ -493,10 +490,6 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       return;
     }
 
-    controller = claimAgentTurn(sessionId, "initial");
-    if (!controller) return;
-    liveReply = await openLiveReply(sessionId, "initial", controller);
-    if (!liveReply) return;
     const secrets = Object.values(projectEnvVars(session.project.envVars));
     const connected = await connectSandboxTools(session.sandboxId, secrets);
     if (!connected) {

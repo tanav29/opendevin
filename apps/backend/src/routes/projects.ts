@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
+import { chatMessage } from "../db/message-list.ts";
+import { randomUUID } from "node:crypto";
 import { runInitialTurn, stopAgentTurn } from "../agent/chat.ts";
 import { env, LIMITS } from "../config.ts";
 import { githubRepoPath, githubRequest, githubTokenForUser } from "../lib/github.ts";
@@ -211,8 +213,11 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
     select: { defaultModel: true },
   });
 
+  const id = randomUUID();
+  const messages = [chatMessage(id, "user", message)];
   const created = await prisma.projectSession.create({
     data: {
+      id,
       projectId: project.id,
       title: message.slice(0, 60),
       status: "queued",
@@ -222,9 +227,8 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       baseBranch: branch,
       model: settings?.defaultModel || env.MODEL,
       toolLog: JSON.stringify([{ role: "user", content: message }]),
-      messages: { create: { role: "user", content: message } },
+      messageList: messages,
     },
-    include: { messages: true },
   });
 
   scheduleBackgroundTask(
@@ -232,7 +236,7 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       .then((ready) => (ready ? runInitialTurn(created.id) : undefined))
       .catch((error) => console.error("Sandbox provisioning failed", error)),
   );
-  return res.status(201).json(created);
+  return res.status(201).json({ ...created, messages });
 });
 
 export default router;

@@ -120,13 +120,13 @@ From the repository root:
 ```bash
 corepack enable
 pnpm install
-pnpm --filter @opendevin/backend db:push
+pnpm --filter @opendevin/backend exec prisma migrate deploy
 pnpm dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000). Check the backend at [http://localhost:3001/api/health](http://localhost:3001/api/health); it should return `{ "ok": true }`.
 
-The database command creates or updates the PostgreSQL database specified by `DATABASE_URL`. Prisma Client is generated automatically by the backend build, or explicitly with:
+The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. The transcript migration copies existing messages into each session's JSON message list before removing the old message table. Prisma Client is generated automatically by the backend build, or explicitly with:
 
 ```bash
 pnpm --filter @opendevin/backend db:generate
@@ -145,7 +145,7 @@ pnpm --filter @opendevin/frontend dev        # Run only the frontend
 pnpm --filter @opendevin/backend dev         # Run only the backend
 pnpm --filter @opendevin/backend build       # Generate Prisma Client and compile API
 pnpm --filter @opendevin/backend start       # Run the compiled backend
-pnpm --filter @opendevin/backend db:push          # Apply the Prisma schema to PostgreSQL
+pnpm --filter @opendevin/backend exec prisma migrate deploy # Apply database migrations
 pnpm --filter @opendevin/backend db:migrate  # Create/apply a development migration
 pnpm --filter @opendevin/backend db:reset    # Reset the development database
 pnpm --filter @opendevin/backend exec prisma studio

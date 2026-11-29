@@ -70,7 +70,7 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   });
 }
 
-// toolLog stores model history. Message stores the chat shown to the user.
+// toolLog stores model history. messageList stores the chat shown to the user.
 export async function loadToolLog(sessionId: string): Promise<ModelMessage[]> {
   const session = await prisma.projectSession.findUnique({
     where: { id: sessionId },

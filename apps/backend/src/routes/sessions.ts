@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db/prisma.ts";
+import { readMessageList } from "../db/message-list.ts";
 import { env, WORKSPACE_PATH } from "../config.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
@@ -116,12 +117,12 @@ router.post("/api/sessions/:id/archive", async (req, res) => {
 
 router.get("/api/sessions/:id/messages", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  return res.json(
-    await prisma.message.findMany({
-      where: { sessionId: owner.id },
-      orderBy: { createdAt: "asc" },
-    }),
-  );
+  const session = await prisma.projectSession.findUniqueOrThrow({
+    where: { id: owner.id },
+    select: { messageList: true },
+  });
+  res.set("Cache-Control", "private, no-store");
+  return res.json(readMessageList(session.messageList));
 });
 
 router.get("/api/sessions/:id", async (req, res) => {
@@ -134,10 +135,11 @@ router.get("/api/sessions/:id", async (req, res) => {
 router.get("/api/sessions/:id/status", async (req, res) => {
   let owner = await ownedSession(req, routeParam(req, "id"));
   res.set("Cache-Control", "private, no-store");
-  const [sandboxAvailable, assistantCount, liveReply] = await Promise.all([
+  const [sandboxAvailable, transcript, liveReply] = await Promise.all([
     checkSandboxAvailable(owner.sandboxId),
-    prisma.message.count({
-      where: { sessionId: owner.id, role: "assistant" },
+    prisma.projectSession.findUnique({
+      where: { id: owner.id },
+      select: { messageList: true },
     }),
     owner.status === "running" ? readLiveReply(owner.id) : null,
   ]);
@@ -161,7 +163,9 @@ router.get("/api/sessions/:id/status", async (req, res) => {
     status: staleQueued ? "running" : owner.status,
     activeTurn: Boolean(activeTurn || liveReply),
     turnKind: activeTurn?.kind ?? liveReply?.kind ?? null,
-    hasAssistant: assistantCount > 0,
+    hasAssistant:
+      !!transcript &&
+      readMessageList(transcript.messageList).some((message) => message.role === "assistant"),
   });
   let plan: { title: string; status: string }[] = [];
   try {
