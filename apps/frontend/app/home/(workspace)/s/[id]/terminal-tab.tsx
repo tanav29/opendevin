@@ -54,6 +54,7 @@ export default function TerminalTab({
         const terminal = new Terminal({
           cursorBlink: true,
           disableStdin: true,
+          fontSize: 12,
           fontFamily: getComputedStyle(element).getPropertyValue("--font-geist-mono"),
         });
         const fit = new FitAddon();

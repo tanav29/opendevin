@@ -35,7 +35,7 @@ export async function listBranchPullRequests(
   token: string,
 ) {
   let next = `${githubRepoPath(repo)}/pulls?state=all&head=${encodeURIComponent(`${repo.owner}:${branch}`)}&per_page=100`;
-  const pulls: { number: number; title: string; url: string; state: string }[] = [];
+  const pulls: { number: number; title: string; url: string; state: string; author: string | null; createdAt: string | null; additions: number | null; deletions: number | null }[] = [];
   while (next) {
     const response = await githubRequest(next, token);
     if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
@@ -45,6 +45,8 @@ export async function listBranchPullRequests(
       html_url: string;
       merged_at: string | null;
       state: string;
+      user: { login: string } | null;
+      created_at: string;
     }[];
     pulls.push(
       ...page.map((pr) => ({
@@ -52,10 +54,23 @@ export async function listBranchPullRequests(
         title: pr.title,
         url: pr.html_url,
         state: pr.merged_at ? "merged" : pr.state,
+        author: pr.user?.login ?? null,
+        createdAt: pr.created_at ?? null,
+        additions: null,
+        deletions: null,
       })),
     );
     next = response.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] || "";
   }
+  await Promise.all(pulls.filter((pr) => pr.state === "open").map(async (pr) => {
+    try {
+      const response = await githubRequest(`${githubRepoPath(repo)}/pulls/${pr.number}`, token);
+      if (!response.ok) return;
+      const detail = (await response.json()) as { additions?: number; deletions?: number };
+      pr.additions = detail.additions ?? null;
+      pr.deletions = detail.deletions ?? null;
+    } catch { /* Keep the pull request visible if details are unavailable. */ }
+  }));
   return pulls;
 }
 

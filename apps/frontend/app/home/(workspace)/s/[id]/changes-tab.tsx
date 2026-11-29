@@ -2,7 +2,7 @@
 
 import { FileDiff } from "@pierre/diffs/react";
 import { parsePatchFiles, type FileDiffOptions, type FileDiffMetadata } from "@pierre/diffs";
-import { ArrowUpRight, ChevronRight, Download, GitBranch, Pencil, RefreshCw } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Download, GitBranch, GitPullRequest, Pencil, RefreshCw, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -33,7 +33,8 @@ export default function ChangesTab({
   const [persisted, setPersisted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
-  const [message, setMessage] = useState("");
+  const [workspaceDiff, setWorkspaceDiff] = useState<string | null>(null);
+  const [branchDiff, setBranchDiff] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const [creatingPr, setCreatingPr] = useState(false);
   const [createdPr, setCreatedPr] = useState<{ url: string; number: number } | null>(null);
@@ -51,6 +52,10 @@ export default function ChangesTab({
       title: string;
       url: string;
       state: string;
+      author: string | null;
+      createdAt: string | null;
+      additions: number | null;
+      deletions: number | null;
     }[];
     pullRequestError: string;
   } | null>(null);
@@ -75,6 +80,8 @@ export default function ChangesTab({
 
   type DiffPayload = {
     diff?: string;
+    workspaceDiff?: string;
+    branchDiff?: string;
     truncated?: boolean;
     persisted?: boolean;
     error?: string;
@@ -103,6 +110,8 @@ export default function ChangesTab({
     } else {
       // Keep the last diff readable: only overwrite on success.
       setDiff(payload.diff ?? "");
+      setWorkspaceDiff(payload.workspaceDiff ?? null);
+      setBranchDiff(payload.branchDiff ?? null);
       setTruncated(Boolean(payload.truncated));
       setPersisted(Boolean(payload.persisted));
     }
@@ -208,6 +217,13 @@ export default function ChangesTab({
     if (committing || creatingPr || !available) return;
     setCommitting(true);
     try {
+      const metadata = await api<{ message: string }>(
+        `/api/sessions/${sessionId}/publish-metadata`,
+        { method: "POST", body: JSON.stringify({ files: selectedFiles }) },
+        180_000,
+      );
+      const message = metadata.message.replace(/\p{Cc}+/gu, " ").trim().slice(0, 200);
+      if (!message) throw new Error("Could not generate a commit message. Try again.");
       const data = await api<{
         branch?: string;
         sourceBranch?: string;
@@ -307,7 +323,20 @@ export default function ChangesTab({
     else patchesByPath.set(patch.name, [patch]);
   }
   const paths = [...new Set([...fileStatuses.keys(), ...patchesByPath.keys()])];
-  const pullRequest = createdPr ?? git?.pullRequests.find((pr) => pr.state === "open");
+  const makeGroup = (label: string, value: string, workspace: boolean) => {
+    const patches = new Map<string, FileDiffMetadata[]>();
+    try {
+      for (const patch of parsePatchFiles(value).flatMap((item) => item.files)) {
+        patches.set(patch.name, [...(patches.get(patch.name) ?? []), patch]);
+      }
+    } catch { /* The raw patch remains available below. */ }
+    return { label, workspace, patches, paths: [...new Set([...(workspace ? fileStatuses.keys() : []), ...patches.keys()])] };
+  };
+  const diffGroups = workspaceDiff !== null && branchDiff !== null
+    ? [makeGroup("Uncommitted changes", workspaceDiff, true), makeGroup("Branch changes", branchDiff, false)]
+    : [makeGroup("Saved changes", diff ?? "", true)];
+  const pullRequest = git?.pullRequests.find((pr) => pr.state === "open") ?? createdPr;
+  const pullRequestDetails = git?.pullRequests.find((pr) => pr.number === pullRequest?.number);
   const publishing = committing || creatingPr;
   const branchLabel = available
     ? git?.branch || (git && !git.workspaceError ? "Detached HEAD" : "Git")
@@ -317,7 +346,7 @@ export default function ChangesTab({
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-border bg-muted/30 px-3 py-2">
         <GitBranch className="ml-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         {editingBranch && available ? (
           <form onSubmit={renameBranch} className="flex min-w-0 flex-1 items-center gap-1">
@@ -462,11 +491,14 @@ export default function ChangesTab({
               {persisted ? "No saved changes." : "No changes."}
             </p>
           )}
-          {paths.length > 0 && (
-            <ul className="divide-y divide-border border-t border-border" aria-label="Files">
-              {paths.map((path) => {
-                const file = fileStatuses.get(path);
-                const patches = patchesByPath.get(path);
+          {diffGroups.map((group) => (
+            <div key={group.label} className="mx-3 my-3 overflow-hidden rounded-lg border border-border">
+              <h4 className="flex items-center justify-between bg-muted/40 px-3 py-2 font-medium"><span>{group.label}</span><span className="text-muted-foreground tabular-nums">{group.paths.length}</span></h4>
+          {group.paths.length > 0 && (
+            <ul className="divide-y divide-border border-t border-border" aria-label={group.label}>
+              {group.paths.map((path) => {
+                const file = group.workspace ? fileStatuses.get(path) : undefined;
+                const patches = group.patches.get(path);
                 const status =
                   file?.unstaged === "?"
                     ? "New"
@@ -495,6 +527,11 @@ export default function ChangesTab({
                 );
                 return (
                   <li key={path} className="relative">
+                    {file && !persisted && (
+                      <Button type="button" variant="ghost" size="icon-xs" className="absolute top-1 right-2 z-10 text-muted-foreground hover:text-destructive" aria-label={`Revert ${path}`} title={`Revert ${path}`} disabled={!!reverting || publishing} onClick={() => void revertFile(path)}>
+                        <RotateCcw className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
                     {file && (
                       <label className="absolute top-0 left-1.5 z-10 flex size-7 cursor-pointer items-center justify-center rounded hover:bg-muted">
                         <input
@@ -518,8 +555,8 @@ export default function ChangesTab({
                       <details className="group/file">
                         <summary
                           className={
-                            "flex min-h-7 cursor-pointer list-none items-center gap-1.5 pr-3 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden " +
-                            (file ? "pl-9" : "pl-3")
+                            "flex min-h-9 cursor-pointer list-none items-center gap-1.5 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden " +
+                            (file ? "pl-9 pr-10" : "px-3")
                           }
                         >
                           <ChevronRight
@@ -529,36 +566,26 @@ export default function ChangesTab({
                           {fileLabel}
                         </summary>
                         <div className="min-w-0 overflow-x-auto border-t border-border">
-                          {file && !persisted && (
-                            <div className="flex justify-end px-2 py-1">
-                              <Button
-                                variant="ghost"
-                                size="xs"
-                                onClick={() => void revertFile(path)}
-                                disabled={!!reverting || publishing}
-                              >
-                                {reverting === path ? "Reverting…" : "Revert"}
-                              </Button>
-                            </div>
-                          )}
                           {patches.map((patch, index) => (
                             <FileDiff
                               key={index}
                               fileDiff={patch}
                               options={diffOptions}
-                              className="w-full"
+                              className="w-full [--diffs-font-size:11px]"
                             />
                           ))}
                         </div>
                       </details>
                     ) : (
-                      <div className="flex min-h-7 items-center gap-2 pr-3 pl-9">{fileLabel}</div>
+                      <div className="flex min-h-9 items-center gap-2 pr-10 pl-9">{fileLabel}</div>
                     )}
                   </li>
                 );
               })}
             </ul>
           )}
+            </div>
+          ))}
           {diff && parsedFiles.length === 0 && (
             <details className="border-t border-border px-3 py-2">
               <summary className="cursor-pointer">Raw patch</summary>
@@ -574,54 +601,35 @@ export default function ChangesTab({
             className="space-y-2 border-t border-border px-3 py-2.5"
           >
             {workspaceFiles.length > 0 && (
-              <form
-                className="flex flex-wrap items-end gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (canPublish && message.trim()) void commit();
-                }}
-              >
-                <label className="min-w-32 flex-1 space-y-1">
-                  <span className="block text-muted-foreground">Commit message</span>
-                  <input
-                    className="h-7 w-full rounded-md border border-input bg-background px-2"
-                    value={message}
-                    maxLength={200}
-                    onChange={(event) => setMessage(event.target.value)}
-                  />
-                </label>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="submit"
-                  disabled={!canPublish || !message.trim()}
-                >
-                  {committing ? "Pushing…" : "Commit & push"}
-                </Button>
-              </form>
+              <Button size="sm" variant="outline" type="button" disabled={!canPublish} onClick={() => void commit()}>
+                {committing ? "Generating message and pushing?" : "Commit & push"}
+              </Button>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">
-                {pullRequest ? "Pull request #" + pullRequest.number : "Draft pull request"}
-              </span>
-              {pullRequest ? (
-                <a
-                  href={pullRequest.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  Open PR <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                </a>
-              ) : (
-                <Button
-                  size="sm"
-                  type="button"
-                  disabled={!canPublish}
-                  onClick={() => void createPullRequest()}
-                >
-                  {creatingPr ? "Creating PR…" : "Create PR"}
-                </Button>
+            <div className="rounded-lg border border-border bg-muted/20 p-3">
+              <div className="flex items-center gap-2">
+                <GitPullRequest className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="flex-1 font-medium">Pull request</span>
+                {pullRequest ? (
+                  <a href={pullRequest.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                    Open <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <Button size="sm" type="button" disabled={!canPublish} onClick={() => void createPullRequest()}>
+                    {creatingPr ? "Creating PR?" : "Create PR"}
+                  </Button>
+                )}
+              </div>
+              {pullRequest && (
+                <div className="mt-3 space-y-1.5">
+                  <p className="break-words font-medium">{pullRequestDetails?.title || `Pull request #${pullRequest.number}`}</p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+                    <span>#{pullRequest.number}</span>
+                    {pullRequestDetails?.author && <span>by {pullRequestDetails.author}</span>}
+                    {pullRequestDetails?.createdAt && <time dateTime={pullRequestDetails.createdAt}>{new Date(pullRequestDetails.createdAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time>}
+                    {pullRequestDetails?.additions != null && <span className="font-mono text-green-700 dark:text-green-400">+{pullRequestDetails.additions}</span>}
+                    {pullRequestDetails?.deletions != null && <span className="font-mono text-red-700 dark:text-red-400">?{pullRequestDetails.deletions}</span>}
+                  </div>
+                </div>
               )}
             </div>
             {git.pullRequestError && !createdPr && (

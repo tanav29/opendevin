@@ -175,7 +175,14 @@ router.get("/api/sessions/:id/diff", async (req, res) => {
   }
   try {
     const patch = await captureWorkspaceDiff(owner);
-    return res.json(patch ? { ...patch, persisted: false } : saved);
+    if (!patch) return res.json(saved);
+    const sandbox = await Sandbox.connect(owner.sandboxId);
+    const workspace = await readWorkspaceDiff(sandbox, WORKSPACE_PATH);
+    const branch = owner.diffBaseCommit
+      ? await runSandbox(sandbox, `git diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ ${shellQuote(owner.diffBaseCommit)} HEAD --`, WORKSPACE_PATH)
+      : null;
+    if (branch && branch.exitCode !== 0) throw new Error("Could not read branch changes.");
+    return res.json({ ...patch, persisted: false, workspaceDiff: workspace.diff, branchDiff: branch?.stdout || "", truncated: patch.truncated || workspace.truncated });
   } catch (error) {
     if (persistedAt || persisted) return res.json(saved);
     console.error("Could not read workspace diff", error);
@@ -724,7 +731,10 @@ router.post("/api/sessions/:id/publish-metadata", async (req, res) => {
   if (!owner.sandboxId) return res.status(409).json({ error: "Workspace is unavailable." });
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const { diff } = await readWorkspaceDiff(sandbox, WORKSPACE_PATH);
+    const files = req.body?.files;
+    if (files !== undefined && (!Array.isArray(files) || files.some((path: unknown) => typeof path !== "string")))
+      return res.status(400).json({ error: "Invalid file selection." });
+    const { diff } = await readWorkspaceDiff(sandbox, WORKSPACE_PATH, null, files);
     const generated = await generateText({
       model: createOpenRouter({ apiKey: env.OPENROUTER_API_KEY })(owner.model || env.MODEL),
       system:

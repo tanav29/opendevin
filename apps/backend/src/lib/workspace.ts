@@ -38,6 +38,7 @@ export async function readWorkspaceDiff(
   sandbox: Sandbox,
   cwd: string,
   baseCommit?: string | null,
+  selectedPaths?: string[],
 ): Promise<{ diff: string; truncated: boolean }> {
   const run = (command: string) => runSandbox(sandbox, command, cwd);
 
@@ -50,15 +51,16 @@ export async function readWorkspaceDiff(
 
   let tracked = "";
   const diffOptions = "--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/";
-  const head = await run(`git diff ${diffOptions} ${shellQuote(baseCommit || "HEAD")} --`);
+  const pathArgs = selectedPaths?.length ? " " + selectedPaths.map(shellQuote).join(" ") : "";
+  const head = await run(`git diff ${diffOptions} ${shellQuote(baseCommit || "HEAD")} --${pathArgs}`);
   if (head.exitCode === 0 || head.exitCode === 1) {
     tracked = head.stdout || "";
   } else if (baseCommit) {
     throw new Error("The session's starting commit is unavailable.");
   } else {
     const [staged, unstaged] = await Promise.all([
-      run(`git diff --cached ${diffOptions}`),
-      run(`git diff ${diffOptions}`),
+      run(`git diff --cached ${diffOptions} --${pathArgs}`),
+      run(`git diff ${diffOptions} --${pathArgs}`),
     ]);
     if (staged.exitCode <= 1 && unstaged.exitCode <= 1) {
       tracked = [staged.stdout || "", unstaged.stdout || ""].filter(Boolean).join("\n");
@@ -69,7 +71,7 @@ export async function readWorkspaceDiff(
 
   const listed = await run("git ls-files --others --exclude-standard -z");
   if (listed.exitCode !== 0) throw new Error("Could not list untracked workspace files.");
-  const untrackedNames = listed.stdout.split("\0").filter(Boolean);
+  const untrackedNames = listed.stdout.split("\0").filter((name) => name && (!selectedPaths?.length || selectedPaths.includes(name)));
   let truncated = untrackedNames.length > MAX_UNTRACKED_FILES;
 
   let diff = tracked;
