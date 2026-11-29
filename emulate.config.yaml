@@ -16,10 +16,11 @@ ai:
       reply:
         - { type: text, text: "I’ll set up sample files and check the workspace tools." }
         - type: tool_call
-          name: update_plan
+          name: updatePlan
           arguments:
-            tasks:
-              - { title: Write sample files, status: in_progress }
+            title: Exercise workspace tools
+            steps:
+              - { title: Write sample files, status: running }
               - { title: Exercise workspace tools, status: pending }
               - { title: Collect tool results, status: pending }
         - type: tool_call
@@ -66,7 +67,7 @@ ai:
           name: search
           arguments: { dir: .opendevin-emulate, glob: "*.md", pattern: Sample }
         - type: tool_call
-          name: share_file
+          name: shareFile
           arguments: { path: .opendevin-emulate/report.md }
         - type: tool_call
           name: web_search
@@ -80,9 +81,10 @@ ai:
       reply:
         - &finish_plan
           type: tool_call
-          name: update_plan
+          name: updatePlan
           arguments:
-            tasks:
+            title: Exercise workspace tools
+            steps:
               - { title: Write sample files, status: done }
               - { title: Exercise workspace tools, status: done }
               - { title: Collect tool results, status: done }
@@ -90,11 +92,29 @@ ai:
         - type: tool_call
           name: ask_user
           arguments:
-            question: "Which report format should the sample use?"
-            options: ["Markdown", "Plain text"]
+            items:
+              - name: format
+                prompt: "Which report format should the sample use?"
+                required: true
+                choices:
+                  - { value: markdown, label: Markdown, description: "Include headings and lists." }
+                  - { value: text, label: Plain text }
+                input: { label: "Another format" }
+              - name: sections
+                prompt: "Which sections should the report include?"
+                required: false
+                multiple: true
+                choices:
+                  - { value: summary, label: Summary }
+                  - { value: checks, label: Checks }
+              - name: notes
+                prompt: "Any other instructions for the report?"
+                required: false
+                choices: []
+                input: { label: "Additional instructions" }
 
     - id: chat-plan
-      match: { stream: true, tool: update_plan, hasToolResult: true }
+      match: { stream: true, tool: updatePlan, hasToolResult: true }
       reply: [*finish_plan]
 
     - id: chat-summary

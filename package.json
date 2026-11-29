@@ -19,5 +19,8 @@
     "@hugeicons/core-free-icons": "^4.3.0",
     "@hugeicons/react": "^1.1.10"
   },
-  "workspaces": ["apps/*"]
+  "workspaces": ["apps/*"],
+  "overrides": {
+    "e2b>chalk": "4.1.2"
+  }
 }

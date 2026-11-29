@@ -17,6 +17,7 @@ export default function ChatComposer({
   onSubmit,
   onStop,
   busy = false,
+  loadingMessage,
   disabled = false,
   canSend = true,
   placeholder,
@@ -37,6 +38,7 @@ export default function ChatComposer({
   onSubmit: () => void;
   onStop?: () => void;
   busy?: boolean;
+  loadingMessage?: string;
   disabled?: boolean;
   canSend?: boolean;
   placeholder: string;
@@ -66,7 +68,7 @@ export default function ChatComposer({
     : [];
 
   useEffect(() => {
-    if (!mention || !sessionId) return;
+    if (!mention || !sessionId || loadingMessage) return;
     let cancelled = false;
     setState("loading");
     api<{ paths: string[]; truncated: boolean }>(
@@ -87,7 +89,7 @@ export default function ChatComposer({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, Boolean(mention)]);
+  }, [sessionId, Boolean(mention), Boolean(loadingMessage)]);
 
   function updateMention(element: HTMLTextAreaElement) {
     const end = element.selectionStart;
@@ -116,6 +118,39 @@ export default function ChatComposer({
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!busy && !disabled && canSend) onSubmit();
+  }
+
+  const stopButton = busy && (
+    <InputGroupButton
+      type="button"
+      variant="outline"
+      size="icon-sm"
+      onClick={() => onStop?.()}
+      disabled={!onStop}
+      aria-label="Stop generation"
+    >
+      <SquareIcon />
+    </InputGroupButton>
+  );
+
+  if (loadingMessage) {
+    return (
+      <div
+        className={`relative mx-auto grid min-h-24 w-full max-w-3xl place-items-center rounded-2xl border border-input bg-card px-12 py-4 ${className}`}
+      >
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 text-center text-sm text-muted-foreground"
+        >
+          <span
+            aria-hidden="true"
+            className="size-4 shrink-0 rounded-full border-2 border-current/25 border-t-current motion-safe:animate-spin"
+          />
+          <span>{loadingMessage}</span>
+        </div>
+        {stopButton && <div className="absolute right-2 bottom-2">{stopButton}</div>}
+      </div>
+    );
   }
 
   return (
@@ -197,7 +232,7 @@ export default function ChatComposer({
             )}
           </div>
         )}
-        <InputGroup className="rounded-2xl bg-card dark:bg-card">
+        <InputGroup className="rounded-2xl bg-card has-disabled:bg-card has-disabled:opacity-100 dark:bg-card dark:has-disabled:bg-card">
           {(attachments || skills || notice) && (
             <InputGroupAddon
               align="block-start"
@@ -259,21 +294,7 @@ export default function ChatComposer({
           />
           <InputGroupAddon align="block-end" className="justify-between gap-2 px-2 pb-2">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">{actions}</div>
-            {busy ? (
-              <InputGroupButton
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                onClick={(event) => {
-                  event.preventDefault();
-                  onStop?.();
-                }}
-                disabled={!onStop}
-                aria-label="Stop generation"
-              >
-                <SquareIcon />
-              </InputGroupButton>
-            ) : (
+            {stopButton || (
               <InputGroupButton
                 type="submit"
                 variant="default"

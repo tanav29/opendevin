@@ -1,142 +1,177 @@
+import { pipeline } from "node:stream/promises";
+import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { Router } from "express";
-import { prisma } from "../db/prisma.js";
+import { prisma } from "../db/prisma.ts";
+import { chatMessage, updateMessageList } from "../db/message-list.ts";
 import {
   failAgentTurn,
+  checkAgentModel,
   claimAgentTurn,
-  pipeAgentUIMessageStream,
-  persistFinishedTurn,
-  recordCommandActivity,
   releaseAgentTurn,
-  startAgentTurn,
+  runAgentTurn,
   stopAgentTurn,
-} from "../chat.js";
+} from "../agent/chat.ts";
 import {
   ensureSkillsIgnored,
-  hasUnrestoredWorkspace,
   readWorkspaceHead,
-  snapshotWorkspaceDiff,
-  withContinuityWarning,
-} from "../workspace.js";
-import { isChatEmulated, LIMITS, resolveChatModel, WORKSPACE_PATH } from "../config.js";
-import { ownedSession, routeParam } from "../http.js";
-import { loadToolLog, parseSkillsBlock } from "../agent.js";
-import { connectSandboxTools } from "../tools.js";
-import { projectEnvVars } from "../sanitize.js";
-import { answerQuestionnaire } from "../questionnaire.js";
+} from "../lib/workspace.ts";
+import { env, LIMITS, WORKSPACE_PATH } from "../config.ts";
+import {
+  HttpError,
+  ownedSession,
+  routeParam,
+  scheduleBackgroundTask,
+} from "../lib/lib.ts";
+import { loadToolLog, parseSkillsBlock } from "../agent/agent.ts";
+import { connectSandboxTools } from "../agent/tools.ts";
+import { projectEnvVars } from "../lib/sanitize.ts";
+import { answerQuestionnaire } from "../lib/questionnaire.ts";
+import {
+  openLiveReply,
+  requestLiveStop,
+  type LiveReplyWriter,
+} from "../lib/live-reply.ts";
+import z from "zod";
 
 const router = Router();
 
+const chatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(LIMITS.messageChars),
+  questionAnswer: z
+    .object({
+      messageId: z.string().min(1),
+    })
+    .optional(),
+});
+
 router.post("/api/sessions/:id/chat", async (req, res) => {
-  const owner = await ownedSession(req, routeParam(req, "id"));
-  const prompt = typeof req.body?.message === "string" ? req.body?.message.trim() : "";
-  const questionAnswer = req.body?.questionAnswer;
-  if (questionAnswer && typeof questionAnswer.messageId !== "string") {
-    return res.status(400).json({ error: "A questionnaire message ID is required." });
-  }
-  if (!prompt) return res.status(400).json({ error: "A message is required" });
-  if (prompt.length > LIMITS.messageChars) {
-    return res.status(413).json({
-      error: `Message is too long: max ${LIMITS.messageChars.toLocaleString()} characters.`,
+  const session = await ownedSession(req, routeParam(req, "id"));
+
+  const parsed = chatRequestSchema.safeParse({
+    ...req.body,
+    message: req.body?.message ?? req.body?.prompt,
+  });
+  if (!parsed.success) {
+    if (parsed.error.issues.some((issue) => issue.code === "too_big")) {
+      return res.status(413).json({
+        error: `Message is too long: max ${LIMITS.messageChars.toLocaleString()} characters.`,
+      });
+    }
+    const invalidMessage = parsed.error.issues.some(
+      (issue) => issue.path[0] === "message",
+    );
+    return res.status(400).json({
+      error: invalidMessage
+        ? "A message is required."
+        : "A questionnaire message ID is required.",
     });
   }
-  if (owner.archivedAt) {
-    return res.status(409).json({ error: "Archived sessions cannot run new agent turns." });
+  const { message: prompt, questionAnswer } = parsed.data;
+  if (session.archivedAt) {
+    return res
+      .status(409)
+      .json({ error: "Archived sessions cannot run new agent turns." });
   }
+
   const staleQueued =
-    owner.status === "queued" &&
-    owner.sandboxStatus === "ready" &&
-    Date.now() - owner.updatedAt.getTime() > 30_000;
+    session.status === "queued" &&
+    session.sandboxStatus === "ready" &&
+    Date.now() - session.updatedAt.getTime() > 30_000;
   if (
-    !owner.sandboxId ||
-    owner.sandboxStatus !== "ready" ||
-    (owner.status === "queued" && !staleQueued)
+    !session.sandboxId ||
+    session.sandboxStatus !== "ready" ||
+    (session.status === "queued" && !staleQueued)
   ) {
     return res.status(409).json({
       code: "sandbox_not_ready",
       error: "The workspace is not ready for another agent turn yet.",
     });
   }
-  const configured = resolveChatModel();
-  const modelId = owner.model || configured.modelId;
-  if (!configured.apiKey && !isChatEmulated()) {
-    const error = "The agent could not start because OPENROUTER_API_KEY is not configured.";
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: { status: "failed", model: modelId, lastError: error },
-    });
-    return res.status(503).json({ error });
+
+  const modelId = session.model || env.MODEL;
+  const modelError = await checkAgentModel(session.id, modelId);
+  if (modelError) {
+    return res.status(503).json({ error: modelError });
   }
-  const controller = claimAgentTurn(owner.id, "chat");
+  const controller = claimAgentTurn(session.id, "chat");
   if (!controller) {
     return res.status(409).json({
       code: "agent_busy",
-      error: "An agent turn is already running, possibly in another tab. Stop it first.",
+      error:
+        "An agent turn is already running, possibly in another tab. Stop it first.",
     });
   }
 
+  let liveReply: LiveReplyWriter | null = null;
+  const turnSettled = Promise.withResolvers<void>();
+  const failTurn = (error: unknown) =>
+    failAgentTurn(session.id, error, controller.signal);
   try {
-    let modelHistory = await loadToolLog(owner.id);
-    if (questionAnswer) {
-      const latest = await prisma.message.findFirst({
-        where: { sessionId: owner.id },
-        orderBy: { createdAt: "desc" },
+    scheduleBackgroundTask(turnSettled.promise);
+    const reply = await openLiveReply(session.id, "chat", controller);
+    if (!reply) {
+      return res.status(409).json({
+        code: "agent_busy",
+        error: "An agent turn is already running in this session.",
       });
-      const answered =
-        latest && latest.id === questionAnswer.messageId && latest.role === "assistant"
-          ? answerQuestionnaire(latest.content, modelHistory, prompt)
-          : null;
-      if (!answered) {
-        return res
-          .status(409)
-          .json({ error: "This questionnaire is no longer waiting for an answer." });
-      }
-      modelHistory = answered.modelHistory;
-      await prisma.$transaction([
-        prisma.message.update({ where: { id: latest!.id }, data: { content: answered.content } }),
-        prisma.projectSession.update({
-          where: { id: owner.id },
-          data: { toolLog: JSON.stringify(modelHistory) },
-        }),
-      ]);
-    } else {
-      modelHistory.push({ role: "user", content: prompt });
-      await prisma.message.create({ data: { sessionId: owner.id, role: "user", content: prompt } });
     }
-    // Persist the user's message and mark the turn running before any network
-    // work, so a hung sandbox connect can't swallow the prompt.
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: {
+    liveReply = reply;
+    let modelHistory = await loadToolLog(session.id);
+    // Save the prompt or questionnaire answer before connecting to the sandbox.
+    await updateMessageList(session.id, (messages) => {
+      let toolLog: string | undefined;
+      if (questionAnswer) {
+        const latest = messages.at(-1);
+        const answered =
+          latest?.id === questionAnswer.messageId && latest.role === "assistant"
+            ? answerQuestionnaire(latest.content, modelHistory, prompt)
+            : null;
+        if (!latest || !answered)
+          throw new HttpError(
+            409,
+            "This questionnaire is no longer waiting for an answer.",
+          );
+        if (!answered.modelHistory) throw new HttpError(400, answered.error);
+        latest.content = answered.content;
+        modelHistory = answered.modelHistory;
+        toolLog = JSON.stringify(modelHistory);
+      } else {
+        messages.push(chatMessage(session.id, "user", prompt));
+        modelHistory.push({ role: "user", content: prompt });
+      }
+      return {
         status: "running",
         model: modelId,
-        lastError: hasUnrestoredWorkspace(owner.lastError) ? owner.lastError : null,
-      },
+        lastError: null,
+        toolLog,
+      };
     });
 
-    const secrets = Object.values(projectEnvVars(owner.project.envVars));
-    const connected = await connectSandboxTools(
-      owner.sandboxId,
-      owner.workspacePath || WORKSPACE_PATH,
-      secrets,
-    );
+    const secrets = Object.values(projectEnvVars(session.project.envVars));
+    const connected = await connectSandboxTools(session.sandboxId, secrets);
     if (!connected) {
-      const error = "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.";
+      const error =
+        "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.";
       await prisma.projectSession.update({
-        where: { id: owner.id },
+        where: { id: session.id },
         data: { status: "failed", sandboxStatus: "error", lastError: error },
       });
       return res.status(503).json({ error });
     }
     const { tools, projectInstructions, sandbox } = connected;
     controller.signal.throwIfAborted();
-    if (!owner.diffBaseCommit && !hasUnrestoredWorkspace(owner.lastError)) {
+    if (!session.diffBaseCommit) {
       const diffBaseCommit = await readWorkspaceHead(
         sandbox,
-        owner.workspacePath || WORKSPACE_PATH,
+        WORKSPACE_PATH,
       ).catch(() => null);
       if (diffBaseCommit) {
         await prisma.projectSession.updateMany({
-          where: { id: owner.id, sandboxId: owner.sandboxId, diffBaseCommit: null },
+          where: {
+            id: session.id,
+            sandboxId: session.sandboxId,
+            diffBaseCommit: null,
+          },
           data: { diffBaseCommit },
         });
       }
@@ -145,81 +180,80 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     if (selectedSkills.length > 0) {
       // Keep skills.sh files out of version control from the moment the
       // agent starts installing them.
-      await ensureSkillsIgnored(sandbox, owner.workspacePath || WORKSPACE_PATH).catch(
-        () => undefined,
-      );
+      await ensureSkillsIgnored(sandbox, WORKSPACE_PATH).catch(() => undefined);
     }
 
-    // Model history comes from toolLog (user/assistant/tool messages, including
-    // prior tool calls so the agent keeps working state across turns). The
-    // Message table is only the plain-text timeline for the UI.
-    const { result } = startAgentTurn(
-      owner.id,
-      {
-        modelId,
-        apiKey: configured.apiKey,
-        workspacePath: owner.workspacePath || WORKSPACE_PATH,
-        repo: owner.project.repo,
-        branch: owner.branch,
-        modelHistory,
-        tools,
-        projectInstructions,
-        skills: selectedSkills,
+    const agentSettled = Promise.withResolvers<void>();
+    const stream = createUIMessageStream({
+      generateId: () => reply.id,
+      execute: async ({ writer }) => {
+        try {
+          const id = crypto.randomUUID();
+          writer.write({ type: "start", messageId: reply.id });
+          writer.write({ type: "text-start", id });
+          await runAgentTurn(
+            {
+              repo: session.project.repo,
+              branch: session.branch,
+              modelHistory,
+              tools,
+              projectInstructions,
+              skills: selectedSkills,
+            },
+            { sessionId: session.id, controller, reply, secrets },
+            (delta) => writer.write({ type: "text-delta", id, delta }),
+            (activity) =>
+              writer.write({
+                type: "data-tool-activity",
+                id: activity.id,
+                data: activity,
+              }),
+            (plan) => writer.write({ type: "data-plan", id: "plan", data: plan }),
+          );
+          writer.write({ type: "text-end", id });
+          writer.write({ type: "finish" });
+        } catch (error) {
+          await failTurn(error);
+          throw error;
+        } finally {
+          agentSettled.resolve();
+        }
       },
-      { controller, kind: "chat" },
-    );
-    res.setHeader("x-model", modelId);
-    let latestPlan: string | null = null;
-    await pipeAgentUIMessageStream(
-      result,
-      res,
-      async ({ messages, text, visibleText, usage }) => {
-        if (!visibleText.trim())
-          throw new Error("The agent finished without an assistant response. Retry the task.");
-        await persistFinishedTurn(owner.id, {
-          replyText: text,
-          modelHistory,
-          toolMessages: messages,
-          planJson: latestPlan,
-          usage,
-          secrets,
-        });
-      },
-      (planJson) => {
-        latestPlan = planJson;
-      },
-      async (error) => {
-        await failAgentTurn(owner.id, error, controller.signal, owner.lastError);
-      },
-      secrets,
-      recordCommandActivity(owner.id, controller),
-    );
-    return;
+      onError: (error) =>
+        error instanceof Error ? error.message : "The agent run failed.",
+    });
+    const response = createUIMessageStreamResponse({ stream });
+    try {
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      await pipeline(response.body!, res);
+    } catch (error) {
+      if (!res.destroyed) throw error;
+    } finally {
+      // Keep the turn reserved until persistence finishes after a disconnect.
+      await agentSettled.promise;
+    }
   } catch (error) {
-    const message = await failAgentTurn(owner.id, error, controller.signal, owner.lastError);
+    if (error instanceof HttpError && !res.headersSent)
+      return res.status(error.status).json({ error: error.message });
+    const message = await failTurn(error);
     if (!res.headersSent) {
-      return res.status(controller.signal.aborted ? 409 : 500).json({ error: message });
+      return res
+        .status(controller.signal.aborted ? 409 : 500)
+        .json({ error: message });
     }
     if (!res.writableEnded) res.end();
-    return;
   } finally {
-    releaseAgentTurn(owner.id, controller);
+    await liveReply?.close();
+    releaseAgentTurn(session.id, controller);
+    turnSettled.resolve();
   }
 });
 
 router.post("/api/sessions/:id/stop", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  const stopped = stopAgentTurn(owner.id);
-  if (stopped) {
-    await snapshotWorkspaceDiff(owner.id).catch(() => undefined);
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: {
-        status: "stopped",
-        lastError: withContinuityWarning(owner.lastError, "The agent run was stopped."),
-      },
-    });
-  }
+  const stopped =
+    stopAgentTurn(owner.id) ||
+    (owner.status === "running" && (await requestLiveStop(owner.id)));
   return res.json({ ok: true, stopped });
 });
 

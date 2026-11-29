@@ -1,10 +1,13 @@
 "use client";
 
 import { memo, useState } from "react";
-import { HugeiconsIcon } from "@hugeicons/react";
-import { Download01Icon, File02Icon } from "@hugeicons/core-free-icons";
+import { DownloadIcon, FileIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Plan, Tool, type ToolActivity } from "@/components/ai-elements/activity";
+import {
+  Plan,
+  Tool,
+  type ToolActivity,
+} from "@/components/ai-elements/activity";
 import { Response } from "@/components/ai-elements/response";
 import { parseQuestion, type Question } from "./questionnaire";
 import {
@@ -60,13 +63,15 @@ export function FileCard({
   }
 
   return (
-    <Attachment key={id} className="w-full">
+    <Attachment key={id} className="w-full outline-none">
       <AttachmentMedia>
-        <HugeiconsIcon icon={File02Icon} size={16} strokeWidth={1.8} />
+        <FileIcon size={16} strokeWidth={1.8} />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle title={name}>{name}</AttachmentTitle>
-        <AttachmentDescription>{formatBytes(size) || "Sandbox file"}</AttachmentDescription>
+        <AttachmentDescription>
+          {formatBytes(size) || "Sandbox file"}
+        </AttachmentDescription>
       </AttachmentContent>
       <AttachmentActions>
         <Button
@@ -74,9 +79,8 @@ export function FileCard({
           variant="outline"
           onClick={() => void download()}
           disabled={downloading}
-          aria-label={`Download ${name}`}
-        >
-          <HugeiconsIcon icon={Download01Icon} size={16} strokeWidth={1.8} />{" "}
+          aria-label={`Download ${name}`}>
+          <DownloadIcon size={16} strokeWidth={1.8} />{" "}
           {downloading ? "Downloading…" : "Download"}
         </Button>
       </AttachmentActions>
@@ -91,7 +95,9 @@ function parsePlan(line: string): { title: string; status: string }[] | null {
     const parsed = JSON.parse(m[1].replace(/&#39;/g, "'")) as unknown;
     if (Array.isArray(parsed)) {
       return parsed
-        .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
+        .filter(
+          (t): t is Record<string, unknown> => !!t && typeof t === "object",
+        )
         .map((t) => ({
           title: typeof t.title === "string" ? t.title : "",
           status: typeof t.status === "string" ? t.status : "pending",
@@ -102,13 +108,13 @@ function parsePlan(line: string): { title: string; status: string }[] | null {
   return null;
 }
 
-function parseFile(line: string): { name: string; url: string; size: number } | null {
-  const m = line.match(/<div data-file='(.*)'>/);
-  if (!m) return null;
+function parseFile(
+  payload: string,
+): { name: string; url: string; size: number } | null {
   try {
-    const parsed = JSON.parse(m[1].replace(/&#39;/g, "'")) as Record<string, unknown>;
+    const parsed = JSON.parse(payload) as Record<string, unknown>;
     const url = typeof parsed.url === "string" ? parsed.url : "";
-    if (!url) return null;
+    if (!["https:", "http:"].includes(new URL(url).protocol)) return null;
     return {
       name: typeof parsed.name === "string" ? parsed.name : "File",
       url,
@@ -165,7 +171,9 @@ function splitBlocks(content: string): Block[] {
     }
     if (line.includes('<details data-tool="error">')) {
       flushMd();
-      const name = line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") || "⚠️ Agent run failed";
+      const name =
+        line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") ||
+        "⚠️ Agent run failed";
       const inner: string[] = [];
       i += 1;
       while (i < lines.length && lines[i].trim() !== "</details>") {
@@ -178,7 +186,8 @@ function splitBlocks(content: string): Block[] {
     }
     if (line.includes('<details data-tool="call"')) {
       flushMd();
-      const name = line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") || "🛠 tool";
+      const name =
+        line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") || "🛠 tool";
       const argMatch = line.match(/data-arg="([^"]*)"/);
       const argument = (argMatch?.[1] || "")
         .replace(/&quot;/g, '"')
@@ -202,11 +211,31 @@ function splitBlocks(content: string): Block[] {
       let body = joined.replace(/<\/?(?:span|div)\b[^>]*>/g, "").trim();
       if (outputMatch) {
         try {
-          const value: unknown = JSON.parse(outputMatch[1].replace(/&#39;/g, "'"));
+          const value: unknown = JSON.parse(
+            outputMatch[1].replace(/&#39;/g, "'"),
+          );
           body = typeof value === "string" ? value : "";
         } catch {
           body = "";
         }
+      }
+      // Older messages saved share results as ordinary tool output.
+      const filePrefix = body.match(/^(?:__FILE__|\*\*FILE\*\*)/);
+      if ((name === "shareFile" || name === "share_file") && filePrefix) {
+        const file = parseFile(body.slice(filePrefix[0].length));
+        if (file) {
+          blocks.push({ kind: "file", ...file });
+        } else {
+          blocks.push({
+            kind: "tool",
+            name,
+            argument,
+            body: "File details are unavailable. Share the file again to get a new download link.",
+            failed: true,
+            running: false,
+          });
+        }
+        continue;
       }
       blocks.push({
         kind: "tool",
@@ -243,7 +272,8 @@ function splitBlocks(content: string): Block[] {
     }
     if (line.includes("<div data-file=")) {
       flushMd();
-      const file = parseFile(line);
+      const payload = line.match(/<div data-file='(.*)'>/)?.[1];
+      const file = payload && parseFile(payload.replace(/&#39;/g, "'"));
       i += 1;
       while (i < lines.length && lines[i].trim() !== "</div>") i += 1;
       i += 1;
@@ -292,7 +322,10 @@ function stripSharedLinks(blocks: Block[]): Block[] {
       if (block.kind !== "md") return block;
       let text = block.text.replace(linkPattern, "");
       for (const url of urls) text = text.split(url).join("");
-      return { ...block, text: text.replace(/(?<!`)`[ \t]*`(?!`)/g, "").trim() };
+      return {
+        ...block,
+        text: text.replace(/(?<!`)`[ \t]*`(?!`)/g, "").trim(),
+      };
     })
     .filter((block) => block.kind !== "md" || block.text.length > 0);
 }
@@ -312,7 +345,9 @@ function Message({
 }) {
   const parsedBlocks = stripSharedLinks(splitBlocks(content));
   const blocks = textOnly
-    ? parsedBlocks.filter((block) => block.kind === "md" || block.kind === "file")
+    ? parsedBlocks.filter(
+        (block) => block.kind === "md" || block.kind === "file",
+      )
     : parsedBlocks;
 
   return (
@@ -322,8 +357,9 @@ function Message({
           return (
             <div
               key={`b-${k}`}
-              className={bubble && !textOnly ? "rounded-xl bg-muted px-4 py-2.5" : ""}
-            >
+              className={
+                bubble && !textOnly ? "rounded-xl bg-muted px-4 py-2.5" : ""
+              }>
               <Response>{b.text}</Response>
             </div>
           );
@@ -332,36 +368,59 @@ function Message({
           const activity = b.toolId ? toolActivity?.get(b.toolId) : undefined;
           const state =
             activity?.state ??
-            (b.failed ? "error" : b.running || b.toolId ? "running" : "complete");
+            (b.failed
+              ? "error"
+              : b.running || b.toolId
+                ? "running"
+                : "complete");
           return (
             <Tool
               key={`b-${k}`}
               name={b.name}
               argument={b.argument}
               output={activity?.output ?? b.body}
-              state={state === "running" && !isStreaming ? "interrupted" : state}
+              state={
+                state === "running" && !isStreaming ? "interrupted" : state
+              }
             />
           );
         }
         if (b.kind === "question") {
           return (
-            <Tool key={`b-${k}`} name="Questionnaire" state={b.answered ? "complete" : "waiting"} />
+            <Tool
+              key={`b-${k}`}
+              name="Questionnaire"
+              state={b.answered ? "complete" : "waiting"}
+            />
           );
         }
         if (b.kind === "plan") {
-          return <Plan key={`b-${k}`} tasks={b.tasks} streaming={isStreaming} />;
+          return (
+            <Plan key={`b-${k}`} tasks={b.tasks} streaming={isStreaming} />
+          );
         }
         if (b.kind === "file") {
-          return <FileCard key={`b-${k}`} id={`b-${k}`} name={b.name} url={b.url} size={b.size} />;
+          return (
+            <FileCard
+              key={`b-${k}`}
+              id={`b-${k}`}
+              name={b.name}
+              url={b.url}
+              size={b.size}
+            />
+          );
         }
         return (
           <div
             key={`b-${k}`}
             role="alert"
-            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-[13px]"
-          >
+            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-[13px]">
             <p className="font-medium text-destructive">{b.name}</p>
-            {b.body && <p className="mt-1 whitespace-pre-wrap text-destructive/90">{b.body}</p>}
+            {b.body && (
+              <p className="mt-1 whitespace-pre-wrap text-destructive/90">
+                {b.body}
+              </p>
+            )}
           </div>
         );
       })}

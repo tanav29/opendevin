@@ -1,6 +1,7 @@
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "ts"
 }
 
 datasource db {
@@ -67,73 +68,43 @@ model Verification {
 }
 
 model Project {
-  id        String    @id @default(cuid())
-  repo      String
-  setupScript String @default("")
-  devCommand String @default("")
-  devPort   Int     @default(3000)
-  envVars    String  @default("{}")
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  sessions  ProjectSession[]
+  id          String           @id @default(cuid())
+  repo        String
+  setupScript String           @default("")
+  devCommand  String           @default("")
+  devPort     Int              @default(3000)
+  envVars     String           @default("{}")
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  sessions    ProjectSession[]
 }
 
 model ProjectSession {
-  id            String   @id @default(cuid())
-  title         String
-  status        String   @default("idle")
-  sandboxId     String   @default("")
-  sandboxStatus String   @default("pending")
-  workspacePath String   @default("/home/user/workspace")
-  branch        String   @default("")
-  baseBranch    String?
-  model         String   @default("")
-  plan          String   @default("[]")
-  usage         String   @default("{}")
-  lastError     String?
-  diffBaseCommit String?
-  lastDiff      String?  @default("")
-  lastDiffAt    DateTime?
-  lastDiffTruncated Boolean?
-  toolLog       String?  @default("[]")
-  archivedAt    DateTime?
-  projectId     String
-  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  messages      Message[]
-  checkpoints   WorkspaceCheckpoint[]
-  checkpointError String?
-  workspaceOperation String?
-  workspaceOperationAt DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-}
-
-model WorkspaceCheckpoint {
-  id           String   @id @default(cuid())
-  sessionId    String
-  session      ProjectSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  label        String
-  kind         String   @default("manual")
-  sourceCommit String
-  branch       String
-  fileCount    Int
-  byteSize     Int
-  exclusions   String   @default("[]")
-  payload      Bytes
-  createdAt    DateTime @default(now())
-
-  @@index([sessionId, createdAt])
-}
-
-model Message {
-  id        String        @id @default(cuid())
-  role      String
-  content   String
-  sessionId String
-  session   ProjectSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  createdAt DateTime      @default(now())
-
-  @@index([sessionId, createdAt])
+  id                          String    @id @default(cuid())
+  title                       String
+  status                      String    @default("idle")
+  sandboxId                   String    @default("")
+  sandboxStatus               String    @default("pending")
+  branch                      String    @default("")
+  baseBranch                  String?
+  model                       String    @default("")
+  plan                        String    @default("[]")
+  usage                       String    @default("{}")
+  lastError                   String?
+  diffBaseCommit              String?
+  lastDiff                    String?   @default("")
+  lastDiffAt                  DateTime?
+  lastDiffTruncated           Boolean?
+  lastDiffFromReplacedSandbox Boolean   @default(false)
+  toolLog                     String?   @default("[]")
+  archivedAt                  DateTime?
+  projectId                   String
+  project                     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messageList                 Json      @default("[]")
+  workspaceOperation          String?
+  workspaceOperationAt        DateTime?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
 }

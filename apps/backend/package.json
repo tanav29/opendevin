@@ -18,10 +18,11 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^2.0.145",
+    "@exalabs/ai-sdk": "^2.1.0",
     "@openrouter/ai-sdk-provider": "^1.5.4",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
-    "@types/node": "^26.6.2",
+    "@redis/client": "^6.4.0",
     "@vercel/functions": "^3.10.3",
     "ai": "^5.0.264",
     "better-auth": "^1.7.5",
@@ -35,6 +36,7 @@
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
     "oxfmt": "^0.66.0",
     "oxlint": "^1.85.0",
     "prisma": "^7.10.1",

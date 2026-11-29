@@ -1,11 +1,11 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
-import { FRONTEND_ORIGINS } from "../config.js";
-import { prisma } from "../db/prisma.js";
+import { frontendOrigins } from "../config.ts";
+import { prisma } from "../db/prisma.ts";
 
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
-  trustedOrigins: FRONTEND_ORIGINS,
+  trustedOrigins: frontendOrigins,
   socialProviders: {
     github: {
       clientId: process.env.GITHUB_CLIENT_ID || "",

@@ -111,7 +111,7 @@ export function AppSidebar() {
         <SidebarHeader>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton tooltip="OpenDevin home" render={<Link href="/" prefetch />}>
+              <SidebarMenuButton tooltip="OpenDevin home" render={<Link href="/home" prefetch />}>
                 <Code2 className="size-4" />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-none">
                   <span className="truncate font-semibold text-sm">OpenDevin</span>
@@ -128,9 +128,8 @@ export function AppSidebar() {
                 <SidebarMenu>
                   <SidebarMenuItem>
                     <SidebarMenuButton
-                      isActive={pathname === "/login"}
                       tooltip="Sign in"
-                      render={<Link href="/login" prefetch />}
+                      render={<Link href="/home/login" prefetch />}
                     >
                       <IconSparkles />
                       <span>Sign in</span>
@@ -170,9 +169,9 @@ export function AppSidebar() {
                             <SidebarMenuItem key={s.id}>
                               <SidebarMenuButton
                                 size="sm"
-                                isActive={pathname === `/s/${s.id}`}
+                                isActive={pathname === `/home/s/${s.id}`}
                                 tooltip={s.title}
-                                render={<Link href={`/s/${s.id}`} prefetch />}
+                                render={<Link href={`/home/s/${s.id}`} prefetch />}
                               >
                                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                               </SidebarMenuButton>
@@ -208,15 +207,14 @@ export function AppSidebar() {
                           </p>
                         ) : (
                           filteredSessions.map((s) => {
-                            const active =
-                              pathname === `/s/${s.id}` || pathname === `/sessions/${s.id}`;
+                            const active = pathname === `/home/s/${s.id}`;
                             return (
                               <SidebarMenuItem key={s.id}>
                                 <SidebarMenuButton
                                   size={"sm"}
                                   isActive={active}
                                   tooltip={`${s.title} · Agent ${s.status === "queued" ? "waiting" : statusLabel(s.status)} · Sandbox ${sandboxLabel(s.sandboxStatus)}`}
-                                  render={<Link href={`/s/${s.id}`} prefetch />}
+                                  render={<Link href={`/home/s/${s.id}`} prefetch />}
                                 >
                                   <span className="min-w-0 flex-1 truncate">{s.title}</span>
                                 </SidebarMenuButton>
@@ -253,15 +251,14 @@ export function AppSidebar() {
                           </p>
                         ) : (
                           filteredProjects.map((p) => {
-                            const active =
-                              pathname === `/p/${p.id}` || pathname === `/projects/${p.id}`;
+                            const active = pathname === `/home/p/${p.id}`;
                             const count = sessionCountByProject.get(p.id) ?? 0;
                             return (
                               <SidebarMenuItem key={p.id}>
                                 <SidebarMenuButton
                                   isActive={active}
                                   tooltip={p.repo || "Empty sandbox"}
-                                  render={<Link href={`/p/${p.id}`} prefetch />}
+                                  render={<Link href={`/home/p/${p.id}`} prefetch />}
                                 >
                                   <IconFolder className="shrink-0 text-muted-foreground" />
                                   <span className="min-w-0 flex-1 truncate">
@@ -291,7 +288,7 @@ export function AppSidebar() {
                 size="lg"
                 tooltip={displayName}
                 render={
-                  <Link href={auth.status === "signed-in" ? "/settings" : "/login"} prefetch />
+                  <Link href={auth.status === "signed-in" ? "/home/settings" : "/home/login"} prefetch />
                 }
               >
                 {me?.github.avatarUrl || me?.user.image ? (

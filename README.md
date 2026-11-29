@@ -69,6 +69,7 @@ Set these values in `apps/backend/.env`:
 
 ```dotenv
 DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require"
+REDIS_URL="redis://127.0.0.1:6379"
 BETTER_AUTH_SECRET="replace-with-a-long-random-secret"
 BETTER_AUTH_URL="http://localhost:3001"
 PORT="3001"
@@ -85,6 +86,8 @@ E2B_API_KEY="your-e2b-api-key"
 `MODEL` may be a full OpenRouter model ID such as `anthropic/claude-sonnet-4`; a model without a provider prefix is automatically treated as an OpenAI model. The backend currently reads `OPENROUTER_API_KEY` and does not use a separate `OPENAI_API_KEY`.
 
 The frontend API URL can be configured with `NEXT_PUBLIC_API_URL`; see `apps/frontend/.env.example`. Set `FRONTEND_URL` to the frontend origin for authentication and CORS. Optionally set `EXA_API_KEY` to enable agent web search.
+
+Set `REDIS_URL` to the same Redis instance on each backend to recover in-progress replies after a reload. Completed replies are saved to PostgreSQL. A connected chat can still stream if Redis is unconfigured or unavailable.
 
 Do not commit either environment file.
 
@@ -117,13 +120,13 @@ From the repository root:
 ```bash
 corepack enable
 pnpm install
-pnpm --filter @opendevin/backend db:push
+pnpm --filter @opendevin/backend exec prisma migrate deploy
 pnpm dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000). Check the backend at [http://localhost:3001/api/health](http://localhost:3001/api/health); it should return `{ "ok": true }`.
 
-The database command creates or updates the PostgreSQL database specified by `DATABASE_URL`. Prisma Client is generated automatically by the backend build, or explicitly with:
+The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. The transcript migration copies existing messages into each session's JSON message list before removing the old message table. Prisma Client is generated automatically by the backend build, or explicitly with:
 
 ```bash
 pnpm --filter @opendevin/backend db:generate
@@ -142,7 +145,7 @@ pnpm --filter @opendevin/frontend dev        # Run only the frontend
 pnpm --filter @opendevin/backend dev         # Run only the backend
 pnpm --filter @opendevin/backend build       # Generate Prisma Client and compile API
 pnpm --filter @opendevin/backend start       # Run the compiled backend
-pnpm --filter @opendevin/backend db:push          # Apply the Prisma schema to PostgreSQL
+pnpm --filter @opendevin/backend exec prisma migrate deploy # Apply database migrations
 pnpm --filter @opendevin/backend db:migrate  # Create/apply a development migration
 pnpm --filter @opendevin/backend db:reset    # Reset the development database
 pnpm --filter @opendevin/backend exec prisma studio
@@ -183,21 +186,15 @@ The chat endpoint streams responses. The terminal connects directly to E2B's nat
 - PostgreSQL stores users, Better Auth accounts and sessions, projects, project sessions, and chat messages.
 - Each API operation checks that the authenticated user owns the project or session being accessed.
 - GitHub access tokens are kept server-side and used for private clones and GitHub pushes. Never log, commit, or expose them to the frontend.
-- E2B sandboxes are temporary cloud workspaces with a one-hour timeout. Reconnect reattaches to a live sandbox or restores the latest durable checkpoint into a new one. Without a checkpoint, creating a fresh clone requires confirmation and keeps the saved review-only patch.
+- E2B sandboxes are temporary cloud workspaces with a one-hour timeout. Reconnect reattaches to a live sandbox or, after confirmation, starts from a fresh checkout.
 - Project environment variables are passed into setup and development commands inside the sandbox. Do not put secrets in repository files or prompts.
 - Never commit `.env` files, API keys, OAuth secrets, or tokens.
 
-### Workspace checkpoints
+### Session diffs
 
-Use **Checkpoints** in the session header to capture a named checkpoint, inspect its source commit and branch, restore it, or **Fork from here** into a new session. Restore requires confirmation because it replaces the current workspace. The replacement becomes active only after restoration succeeds; failure retains the old sandbox, checkpoints, and recovery patch. Forks get their own durable checkpoint copy.
+The **Git** tab shows the net changes since the sandbox's starting commit, including committed edits and nonignored new files. The last successful diff is stored in PostgreSQL and remains available for review and download after the sandbox expires. A fresh sandbox starts from a clean checkout. The previous diff remains available until the replacement sandbox has changes to save.
 
-Agent turns update one saved session diff in PostgreSQL. The **Changes** tab shows the net workspace changes since the session's starting commit, including committed edits and nonignored new files. The saved patch remains available for review and download after sandbox expiry.
-
-Checkpoints are created on demand and live in PostgreSQL, independently of E2B sandbox lifetime. Each session can have up to 20 manual checkpoints. Python 3 and Git must be available in the sandbox. Apply the database migrations with `pnpm --filter @opendevin/backend exec prisma migrate deploy` before deploying.
-
-The current HEAD and its reachable history (including unpushed commits and shallow history), index, staged/unstaged changes, deletions, executable modes, and nonignored untracked regular files are preserved, including binary contents. Checkpoints cover only `/home/user/workspace`. They do not include other branches, ignored files, dependencies, running processes, Git configuration, hooks, remotes, credentials, or environment settings. Restore configures the project's clean HTTP(S) origin URL; reinstall dependencies and restart development processes afterward.
-
-Capture is bounded to 20 MiB of encoded data, 20 MiB of Git objects, 50,000 Git objects, 2,000 changed/untracked files, and 5 MiB per changed file. Symlinks, submodules, linked worktrees, unresolved merges, SHA-256 repositories, and Git LFS object storage are unsupported. Capture refuses private files in Git history/index, common credential patterns, and configured project environment values in file/object contents. Private untracked paths such as `.env*`, `.npmrc`, SSH keys, and credential directories are excluded and listed in the inspector. This detection cannot identify every possible embedded secret: keep credentials out of source files and history. Stop terminal commands and other external writers before capture; detected concurrent edits fail capture instead of truncating it. Changes made after the selected checkpoint are not recovered on reconnect.
+Apply the database migrations with `pnpm --filter @opendevin/backend exec prisma migrate deploy` before deploying.
 
 ## Development notes
 
