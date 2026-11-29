@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BrainIcon,
   FileIcon,
@@ -38,6 +38,31 @@ export type ToolActivity = {
   output?: string;
   state: "running" | "complete" | "error";
 };
+
+export function ToolGroup({ names, children }: { names: string[]; children: ReactNode }) {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const title = [...counts]
+    .map(([name, count]) => `${count} ${name.replaceAll("_", " ")}`)
+    .join(", ");
+  return (
+    <Trace>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>
+          <TraceLine>
+            <TraceIcon>
+              <WrenchIcon />
+            </TraceIcon>
+            <TraceTitle className="whitespace-normal break-words">{title}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <div className="space-y-2">{children}</div>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
 
 export function Tool({
   name,

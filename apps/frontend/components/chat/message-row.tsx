@@ -4,7 +4,7 @@ import { getToolOrDynamicToolName, isToolOrDynamicToolUIPart, type UIMessage } f
 import { ArrowUpRightIcon, GlobeIcon } from "lucide-react";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Message, MessageContent } from "@/components/ui/message";
-import { Reasoning, Tool, type ToolActivity } from "@/components/ai-elements/activity";
+import { Reasoning, Tool, ToolGroup, type ToolActivity } from "@/components/ai-elements/activity";
 import {
   Trace,
   TraceCollapsible,
@@ -85,31 +85,51 @@ export default function ChatMessageRow({
                 />
               );
             if (isToolOrDynamicToolUIPart(part)) {
-              const questionnaire = getToolOrDynamicToolName(part) === "ask_user";
+              if (index > 0 && isToolOrDynamicToolUIPart(parts[index - 1])) return null;
+              const group = [];
+              for (let i = index; i < parts.length; i++) {
+                const item = parts[i];
+                if (!isToolOrDynamicToolUIPart(item)) break;
+                group.push(item);
+              }
               return (
-                <Tool
+                <ToolGroup
                   key={part.toolCallId}
-                  name={questionnaire ? "Questionnaire" : getToolOrDynamicToolName(part)}
-                  argument={questionnaire ? undefined : formatValue(part.input)}
-                  output={
-                    questionnaire
-                      ? undefined
-                      : part.state === "output-error"
-                        ? part.errorText
-                        : part.state === "output-available"
-                          ? formatValue(part.output)
-                          : undefined
-                  }
-                  state={
-                    part.state === "output-error"
-                      ? "error"
-                      : part.state === "output-available"
-                        ? "complete"
-                        : isStreaming
-                          ? "running"
-                          : "interrupted"
-                  }
-                />
+                  names={group.map((item) =>
+                    getToolOrDynamicToolName(item) === "ask_user"
+                      ? "Questionnaire"
+                      : getToolOrDynamicToolName(item),
+                  )}
+                >
+                  {group.map((item) => {
+                    const questionnaire = getToolOrDynamicToolName(item) === "ask_user";
+                    return (
+                      <Tool
+                        key={item.toolCallId}
+                        name={questionnaire ? "Questionnaire" : getToolOrDynamicToolName(item)}
+                        argument={questionnaire ? undefined : formatValue(item.input)}
+                        output={
+                          questionnaire
+                            ? undefined
+                            : item.state === "output-error"
+                              ? item.errorText
+                              : item.state === "output-available"
+                                ? formatValue(item.output)
+                                : undefined
+                        }
+                        state={
+                          item.state === "output-error"
+                            ? "error"
+                            : item.state === "output-available"
+                              ? "complete"
+                              : isStreaming
+                                ? "running"
+                                : "interrupted"
+                        }
+                      />
+                    );
+                  })}
+                </ToolGroup>
               );
             }
             if (part.type === "file") {

@@ -3,11 +3,7 @@
 import { memo, useState } from "react";
 import { DownloadIcon, FileIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Plan,
-  Tool,
-  type ToolActivity,
-} from "@/components/ai-elements/activity";
+import { Plan, Tool, ToolGroup, type ToolActivity } from "@/components/ai-elements/activity";
 import { Response } from "@/components/ai-elements/response";
 import { parseQuestion, type Question } from "./questionnaire";
 import {
@@ -69,9 +65,7 @@ export function FileCard({
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle title={name}>{name}</AttachmentTitle>
-        <AttachmentDescription>
-          {formatBytes(size) || "Sandbox file"}
-        </AttachmentDescription>
+        <AttachmentDescription>{formatBytes(size) || "Sandbox file"}</AttachmentDescription>
       </AttachmentContent>
       <AttachmentActions>
         <Button
@@ -79,9 +73,9 @@ export function FileCard({
           variant="outline"
           onClick={() => void download()}
           disabled={downloading}
-          aria-label={`Download ${name}`}>
-          <DownloadIcon size={16} strokeWidth={1.8} />{" "}
-          {downloading ? "Downloading…" : "Download"}
+          aria-label={`Download ${name}`}
+        >
+          <DownloadIcon size={16} strokeWidth={1.8} /> {downloading ? "Downloading…" : "Download"}
         </Button>
       </AttachmentActions>
     </Attachment>
@@ -95,9 +89,7 @@ function parsePlan(line: string): { title: string; status: string }[] | null {
     const parsed = JSON.parse(m[1].replace(/&#39;/g, "'")) as unknown;
     if (Array.isArray(parsed)) {
       return parsed
-        .filter(
-          (t): t is Record<string, unknown> => !!t && typeof t === "object",
-        )
+        .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
         .map((t) => ({
           title: typeof t.title === "string" ? t.title : "",
           status: typeof t.status === "string" ? t.status : "pending",
@@ -108,9 +100,7 @@ function parsePlan(line: string): { title: string; status: string }[] | null {
   return null;
 }
 
-function parseFile(
-  payload: string,
-): { name: string; url: string; size: number } | null {
+function parseFile(payload: string): { name: string; url: string; size: number } | null {
   try {
     const parsed = JSON.parse(payload) as Record<string, unknown>;
     const url = typeof parsed.url === "string" ? parsed.url : "";
@@ -171,9 +161,7 @@ function splitBlocks(content: string): Block[] {
     }
     if (line.includes('<details data-tool="error">')) {
       flushMd();
-      const name =
-        line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") ||
-        "⚠️ Agent run failed";
+      const name = line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") || "⚠️ Agent run failed";
       const inner: string[] = [];
       i += 1;
       while (i < lines.length && lines[i].trim() !== "</details>") {
@@ -186,8 +174,7 @@ function splitBlocks(content: string): Block[] {
     }
     if (line.includes('<details data-tool="call"')) {
       flushMd();
-      const name =
-        line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") || "🛠 tool";
+      const name = line.replace(/.*<summary>(.*)<\/summary>.*/, "$1") || "🛠 tool";
       const argMatch = line.match(/data-arg="([^"]*)"/);
       const argument = (argMatch?.[1] || "")
         .replace(/&quot;/g, '"')
@@ -211,9 +198,7 @@ function splitBlocks(content: string): Block[] {
       let body = joined.replace(/<\/?(?:span|div)\b[^>]*>/g, "").trim();
       if (outputMatch) {
         try {
-          const value: unknown = JSON.parse(
-            outputMatch[1].replace(/&#39;/g, "'"),
-          );
+          const value: unknown = JSON.parse(outputMatch[1].replace(/&#39;/g, "'"));
           body = typeof value === "string" ? value : "";
         } catch {
           body = "";
@@ -345,82 +330,69 @@ function Message({
 }) {
   const parsedBlocks = stripSharedLinks(splitBlocks(content));
   const blocks = textOnly
-    ? parsedBlocks.filter(
-        (block) => block.kind === "md" || block.kind === "file",
-      )
+    ? parsedBlocks.filter((block) => block.kind === "md" || block.kind === "file")
     : parsedBlocks;
 
   return (
     <div className="min-w-0 space-y-3">
       {blocks.map((b, k) => {
+        if (b.kind === "tool") {
+          if (k > 0 && blocks[k - 1].kind === "tool") return null;
+          const group = [];
+          for (let i = k; i < blocks.length; i++) {
+            const item = blocks[i];
+            if (item.kind !== "tool") break;
+            group.push(item);
+          }
+          return (
+            <ToolGroup key={`b-${k}`} names={group.map((item) => item.name)}>
+              {group.map((item, i) => {
+                const activity = item.toolId ? toolActivity?.get(item.toolId) : undefined;
+                const state =
+                  activity?.state ??
+                  (item.failed ? "error" : item.running || item.toolId ? "running" : "complete");
+                return (
+                  <Tool
+                    key={item.toolId ?? i}
+                    name={item.name}
+                    argument={item.argument}
+                    output={activity?.output ?? item.body}
+                    state={state === "running" && !isStreaming ? "interrupted" : state}
+                  />
+                );
+              })}
+            </ToolGroup>
+          );
+        }
         if (b.kind === "md") {
           return (
             <div
               key={`b-${k}`}
-              className={
-                bubble && !textOnly ? "rounded-xl bg-muted px-4 py-2.5" : ""
-              }>
+              className={bubble && !textOnly ? "rounded-xl bg-muted px-4 py-2.5" : ""}
+            >
               <Response>{b.text}</Response>
             </div>
           );
         }
-        if (b.kind === "tool") {
-          const activity = b.toolId ? toolActivity?.get(b.toolId) : undefined;
-          const state =
-            activity?.state ??
-            (b.failed
-              ? "error"
-              : b.running || b.toolId
-                ? "running"
-                : "complete");
-          return (
-            <Tool
-              key={`b-${k}`}
-              name={b.name}
-              argument={b.argument}
-              output={activity?.output ?? b.body}
-              state={
-                state === "running" && !isStreaming ? "interrupted" : state
-              }
-            />
-          );
-        }
         if (b.kind === "question") {
           return (
-            <Tool
-              key={`b-${k}`}
-              name="Questionnaire"
-              state={b.answered ? "complete" : "waiting"}
-            />
+            <Tool key={`b-${k}`} name="Questionnaire" state={b.answered ? "complete" : "waiting"} />
           );
         }
         if (b.kind === "plan") {
-          return (
-            <Plan key={`b-${k}`} tasks={b.tasks} streaming={isStreaming} />
-          );
+          return <Plan key={`b-${k}`} tasks={b.tasks} streaming={isStreaming} />;
         }
         if (b.kind === "file") {
-          return (
-            <FileCard
-              key={`b-${k}`}
-              id={`b-${k}`}
-              name={b.name}
-              url={b.url}
-              size={b.size}
-            />
-          );
+          return <FileCard key={`b-${k}`} id={`b-${k}`} name={b.name} url={b.url} size={b.size} />;
         }
         return (
           <div
             key={`b-${k}`}
             role="alert"
-            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-[13px]">
+            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-[13px]"
+          >
             <p className="font-medium text-destructive">{b.name}</p>
-            {b.body && (
-              <p className="mt-1 whitespace-pre-wrap text-destructive/90">
-                {b.body}
-              </p>
-            )}
+            {b.body && <p className="mt-1 whitespace-pre-wrap text-destructive/90">{b.body}</p>}
           </div>
         );
       })}
