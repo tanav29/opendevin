@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { IconTrash, IconFolder, IconTerminal, IconSettings } from "@tabler/icons-react";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { ConfirmProvider, useConfirm } from "@/components/ui/confirm";
 import { repoName } from "@/lib/format";
 import { Label } from "@/components/ui/label";
 import { api } from "@/lib/api";
+import { pageUrl, uniqueItems, type Page } from "@/lib/page";
 import TaskForm from "@/components/task-form";
 import {
   Dialog,
@@ -67,7 +68,6 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
   const confirm = useConfirm();
   const [projectId, setProjectId] = useState("");
   const [project, setProject] = useState<Project | null>(null);
-  const [sessions, setSessions] = useState<ProjectSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -89,20 +89,23 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
     });
   }, [params]);
 
-  const hasProvisioning = sessions.some(isProvisioning);
   const projectQuery = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api<Project>(`/api/projects/${projectId}`),
     enabled: Boolean(projectId),
     retry: false,
   });
-  const sessionsQuery = useQuery({
+  const sessionsQuery = useInfiniteQuery({
     queryKey: ["project-sessions", projectId],
-    queryFn: () => api<ProjectSession[]>(`/api/projects/${projectId}/sessions`),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => api<Page<ProjectSession>>(pageUrl(`/api/projects/${projectId}/sessions`, pageParam), { signal }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: Boolean(projectId),
-    refetchInterval: hasProvisioning ? 3000 : false,
+    refetchInterval: (query) => query.state.data?.pages[0]?.items.some(isProvisioning) ? 3000 : false,
     retry: false,
   });
+
+  const sessions = sessionsQuery.data ? uniqueItems(sessionsQuery.data.pages) : [];
 
   useEffect(() => {
     if (projectQuery.isError) setNotFound(isNotFoundError(projectQuery.error));
@@ -122,7 +125,6 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
         }
       }
     }
-    if (sessionsQuery.data) setSessions(sessionsQuery.data);
     if (!projectQuery.isPending && !sessionsQuery.isPending) {
       setLoading(false);
     }
@@ -131,7 +133,6 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
     projectQuery.error,
     projectQuery.isError,
     projectQuery.isPending,
-    sessionsQuery.data,
     sessionsQuery.isPending,
   ]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -428,12 +429,12 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-medium text-muted-foreground">Sessions</h2>
               <span className="font-mono text-[11px] text-muted-foreground">
-                {sessions.length} total
+                {sessions.length} shown
               </span>
             </div>
 
             <div className="rounded-xl border overflow-hidden my-3">
-              {sessionsQuery.isError ? (
+              {sessionsQuery.isLoadingError ? (
                 <ApiErrorState
                   error={sessionsQuery.error}
                   title="Sessions could not be loaded"
@@ -457,6 +458,15 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
                       session={{ ...session, repo: project.repo }}
                     />
                   ))}
+                  {sessionsQuery.hasNextPage && (
+                    <div className="p-2 text-center">
+                      <Button variant="ghost" size="sm" disabled={sessionsQuery.isFetching}
+                        onClick={() => void sessionsQuery.fetchNextPage()}>
+                        {sessionsQuery.isFetchingNextPage ? "Loading sessions?" :
+                          sessionsQuery.isFetchNextPageError ? "Retry loading sessions" : "Load older sessions"}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

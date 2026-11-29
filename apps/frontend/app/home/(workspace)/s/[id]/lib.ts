@@ -43,6 +43,7 @@ export type SessionStatus = {
   lastError: string | null;
   status: string;
   lifecycle: LifecycleState;
+  messageVersion: number;
   liveReply?: {
     id: string;
     content: string;

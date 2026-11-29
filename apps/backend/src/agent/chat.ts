@@ -1,7 +1,6 @@
 import { type ModelMessage, type TextStreamPart, type ToolSet } from "ai";
 import {
   chatMessage,
-  readMessageList,
   updateMessageList,
 } from "../db/message-list.ts";
 import { prisma } from "../db/prisma.ts";
@@ -465,12 +464,9 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
     const session = await prisma.projectSession.findUnique({
       where: { id: sessionId },
       include: { project: true },
-      omit: { messageList: false },
     });
     if (!session || session.sandboxStatus !== "ready") return;
-    if (
-      readMessageList(session.messageList).some((message) => message.role === "assistant")
-    ) return;
+    if (session.hasAssistant) return;
 
     const modelId = session.model || env.MODEL;
     if (await checkAgentModel(sessionId, modelId)) return;

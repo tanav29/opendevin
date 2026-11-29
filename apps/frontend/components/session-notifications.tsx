@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import type { Page } from "@/lib/page";
 import { useSession } from "@/hooks/use-session";
 
 export type NotificationPrefs = { completed: boolean; failed: boolean };
@@ -26,8 +27,8 @@ export function SessionNotifications() {
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        const sessions =
-          await api<{ id: string; title: string; status: string }[]>("/api/sessions");
+        const { items: sessions } =
+          await api<Page<{ id: string; title: string; status: string }>>("/api/sessions");
         if (stopped) return;
         const prefs = readNotificationPrefs(userId!);
         const next = new Map<string, string>();

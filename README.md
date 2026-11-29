@@ -126,7 +126,7 @@ pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000). Check the backend at [http://localhost:3001/api/health](http://localhost:3001/api/health); it should return `{ "ok": true }`.
 
-The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. The transcript migration copies existing messages into each session's JSON message list before removing the old message table. Prisma Client is generated automatically by the backend build, or explicitly with:
+The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. The latest migration backfills transcript status from existing session JSON and adds session-list indexes. Deploy it with the matching backend version. Prisma Client is generated automatically by the backend build, or explicitly with:
 
 ```bash
 pnpm --filter @opendevin/backend db:generate
@@ -179,7 +179,9 @@ All application routes are under `/api` and require the Better Auth session unle
 | Workspace | Diff, files, revert, preview, dev server, commit, and draft pull-request routes under `/api/sessions/:id/*` |
 | Terminal | `POST /api/sessions/:id/terminal` for sandbox-scoped credentials |
 
-The chat endpoint streams responses. The terminal connects directly to E2B's native PTY. Reloading the same tab can reattach to its running shell. Each tab opens its own shell, and the stream only includes live output. The credential grants access to the sandbox's processes and files, so treat it like shell access.
+The chat endpoint streams responses. Session status is available as server-sent events at `GET /api/sessions/:id/events`, with `GET /api/sessions/:id/status` as a polling fallback. Session lists and transcripts return `items` and `nextCursor`. Pass the cursor as the `before` query parameter to load the next page.
+
+The terminal connects directly to E2B's native PTY. Reloading the same tab can reattach to its running shell. Each tab opens its own shell, and the stream only includes live output. The credential grants access to the sandbox's processes and files, so treat it like shell access.
 
 ## Data, sandboxes, and security
 

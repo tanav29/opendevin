@@ -79,6 +79,8 @@ model Project {
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
   sessions    ProjectSession[]
+
+  @@index([userId])
 }
 
 model ProjectSession {
@@ -103,8 +105,13 @@ model ProjectSession {
   projectId                   String
   project                     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   messageList                 Json      @default("[]")
+  hasAssistant                Boolean   @default(false)
+  messageVersion              Int       @default(0)
   workspaceOperation          String?
   workspaceOperationAt        DateTime?
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
+
+  @@index([projectId, archivedAt, updatedAt, id])
+  @@index([archivedAt, updatedAt, id])
 }

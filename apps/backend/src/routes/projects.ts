@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { Router } from "express";
+import { listSessions } from "../db/session-pages.ts";
 import { prisma } from "../db/prisma.ts";
 import { chatMessage } from "../db/message-list.ts";
 import { randomUUID } from "node:crypto";
@@ -20,6 +21,7 @@ router.get("/api/projects", async (req, res) => {
   const session = await currentUser(req);
   const projects = await prisma.project.findMany({
     where: { userId: session.user.id, repo: { not: "main-bot" } },
+    include: { _count: { select: { sessions: { where: { archivedAt: null } } } } },
     orderBy: { updatedAt: "desc" },
   });
   return res.json(projects);
@@ -91,13 +93,7 @@ router.delete("/api/projects/:id", async (req, res) => {
 
 router.get("/api/projects/:projectId/sessions", async (req, res) => {
   const { project } = await ownedProject(req, routeParam(req, "projectId"));
-  return res.json(
-    await prisma.projectSession.findMany({
-      where: { projectId: project.id, archivedAt: null },
-      omit: { toolLog: true, lastDiff: true },
-      orderBy: { updatedAt: "desc" },
-    }),
-  );
+  return res.json(await listSessions({ projectId: project.id, archivedAt: null }, req.query.before));
 });
 
 router.get("/api/projects/:projectId/branches", async (req, res) => {
@@ -228,6 +224,7 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       model: settings?.defaultModel || env.MODEL,
       toolLog: JSON.stringify([{ role: "user", content: message }]),
       messageList: messages,
+      messageVersion: messages.length,
     },
   });
 

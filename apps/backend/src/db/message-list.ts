@@ -24,7 +24,10 @@ export function readMessageList(value: Prisma.JsonValue): ChatMessage[] {
   return value as ChatMessage[];
 }
 
-type MessageListUpdate = Omit<Prisma.ProjectSessionUpdateInput, "messageList">;
+type MessageListUpdate = Omit<
+  Prisma.ProjectSessionUpdateInput,
+  "messageList" | "messageVersion" | "hasAssistant"
+>;
 
 export async function updateMessageList(
   sessionId: string,
@@ -40,7 +43,12 @@ export async function updateMessageList(
     const data = update(messages);
     await tx.projectSession.update({
       where: { id: sessionId },
-      data: { ...data, messageList: messages },
+      data: {
+        ...data,
+        messageList: messages,
+        messageVersion: { increment: 1 },
+        hasAssistant: messages.some((message) => message.role === "assistant"),
+      },
       select: { id: true },
     });
   });

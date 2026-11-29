@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   IconChevronDown,
   IconFolder,
@@ -32,9 +32,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { statusLabel } from "@/components/ui/status-dot";
 import { useSession } from "@/hooks/use-session";
 import { api } from "@/lib/api";
+import { pageUrl, uniqueItems, type Page } from "@/lib/page";
 import { Code2 } from "lucide-react";
 
-type Project = { id: string; repo: string; updatedAt?: string };
+type Project = { id: string; repo: string; updatedAt?: string; _count: { sessions: number } };
 type Session = {
   id: string;
   title: string;
@@ -69,15 +70,21 @@ export function AppSidebar() {
     retry: false,
     refetchInterval: 15000,
   });
-  const sessionsQuery = useQuery({
-    queryKey: ["sessions"],
-    queryFn: () => api<Session[]>("/api/sessions"),
+  const search = query.trim();
+  const sessionsQuery = useInfiniteQuery({
+    queryKey: search ? ["sessions", search] : ["sessions"],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => api<Page<Session>>(pageUrl(
+      search ? `/api/sessions?q=${encodeURIComponent(search)}` : "/api/sessions",
+      pageParam,
+    ), { signal }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: auth.status === "signed-in",
     retry: false,
-    refetchInterval: 15000,
+    refetchInterval: (query) => (query.state.data?.pages.length ?? 0) <= 1 ? 15000 : false,
   });
   const projects = projectsQuery.data ?? EMPTY_PROJECTS;
-  const sessions = sessionsQuery.data ?? EMPTY_SESSIONS;
+  const sessions = sessionsQuery.data ? uniqueItems(sessionsQuery.data.pages) : EMPTY_SESSIONS;
   const projectsLoading = auth.status === "checking" || projectsQuery.isPending;
   const sessionsLoading = auth.status === "checking" || sessionsQuery.isPending;
 
@@ -87,19 +94,7 @@ export function AppSidebar() {
     return projects.filter((p) => p.repo.toLowerCase().includes(q)).slice(0, 6);
   }, [projects, query]);
 
-  const filteredSessions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return sessions
-      .filter((s) => s.status !== "running" && s.status !== "queued")
-      .filter((s) => s.title.toLowerCase().includes(q) || s.project.repo.toLowerCase().includes(q))
-      .slice(0, 10);
-  }, [sessions, query]);
-
-  const sessionCountByProject = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const s of sessions) counts.set(s.projectId, (counts.get(s.projectId) ?? 0) + 1);
-    return counts;
-  }, [sessions]);
+  const filteredSessions = sessions.filter((s) => s.status !== "running" && s.status !== "queued");
 
   const runningSessions = sessions.filter((s) => s.status === "running" || s.status === "queued");
   const displayName =
@@ -222,6 +217,15 @@ export function AppSidebar() {
                             );
                           })
                         )}
+                        {sessionsQuery.hasNextPage && (
+                          <SidebarMenuItem>
+                            <SidebarMenuButton disabled={sessionsQuery.isFetching}
+                              onClick={() => void sessionsQuery.fetchNextPage()}>
+                              {sessionsQuery.isFetchingNextPage ? "Loading sessions?" :
+                                sessionsQuery.isFetchNextPageError ? "Retry loading sessions" : "Load older sessions"}
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        )}
                       </SidebarMenu>
                     </SidebarGroupContent>
                   </CollapsibleContent>
@@ -252,7 +256,7 @@ export function AppSidebar() {
                         ) : (
                           filteredProjects.map((p) => {
                             const active = pathname === `/home/p/${p.id}`;
-                            const count = sessionCountByProject.get(p.id) ?? 0;
+                            const count = p._count?.sessions ?? 0;
                             return (
                               <SidebarMenuItem key={p.id}>
                                 <SidebarMenuButton

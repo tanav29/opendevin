@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { IconTerminal } from "@tabler/icons-react";
 
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import TaskForm from "@/components/task-form";
 import { ApiErrorState } from "@/components/api-error-state";
 import { api } from "@/lib/api";
+import { pageUrl, type Page } from "@/lib/page";
 import { useSession } from "@/hooks/use-session";
 import { SessionSummary } from "@/components/session-summary";
 import { redirect } from "next/navigation";
@@ -78,14 +79,16 @@ export default function Home() {
     enabled: auth.status === "signed-in",
     retry: false,
   });
-  const sessionsQuery = useQuery({
+  const sessionsQuery = useInfiniteQuery({
     queryKey: ["sessions"],
-    queryFn: () => api<Session[]>("/api/sessions"),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => api<Page<Session>>(pageUrl("/api/sessions", pageParam), { signal }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: auth.status === "signed-in",
     retry: false,
   });
   const projects = projectsQuery.data ?? EMPTY_PROJECTS;
-  const sessions = sessionsQuery.data ?? EMPTY_SESSIONS;
+  const sessions = sessionsQuery.data?.pages[0]?.items ?? EMPTY_SESSIONS;
   const loading =
     auth.status === "signed-in" && (projectsQuery.isPending || sessionsQuery.isPending);
   const hasWorkspaceData = projectsQuery.data !== undefined || sessionsQuery.data !== undefined;

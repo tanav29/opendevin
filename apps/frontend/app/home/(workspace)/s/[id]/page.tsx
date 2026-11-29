@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { usePanelPrefs } from "./panel-prefs";
 import { API, api, ApiError } from "@/lib/api";
+import { pageUrl, type Page } from "@/lib/page";
 import DevRunButton from "./dev-run-button";
 import SessionInfo from "./session-info";
 import ChatComposer from "@/components/chat/composer";
@@ -54,6 +55,8 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Attachment01Icon } from "@hugeicons/core-free-icons";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
+
+type MessagePage = Page<ChatMessage> & { version: number };
 
 type ReconnectConflict = {
   message: string;
@@ -124,12 +127,50 @@ function ReconnectConflictDialog({
 }
 
 export default function SessionPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id: sessionId } = use(params);
-  const currentSession = useRef(sessionId);
-  currentSession.current = sessionId;
+  const { id } = use(params);
+  return <SessionView key={id} sessionId={id} />;
+}
+
+function SessionView({ sessionId }: { sessionId: string }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [status, setStatus] = useState<SessionStatus | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [transcript, setTranscript] = useState<MessagePage | null>(null);
+  const messages = transcript?.items ?? [];
+  const olderCursor = transcript?.nextCursor ?? null;
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const messageEndpoint = `/api/sessions/${sessionId}/messages`;
+
+  const refreshTranscript = useCallback(async (signal?: AbortSignal) => {
+    const page = await api<MessagePage>(messageEndpoint, { signal });
+    if (signal?.aborted) return;
+    setTranscript((current) => {
+      if (!current) return page;
+      if (current.version >= page.version) return current;
+      const incoming = new Set(page.items.map((message) => message.id));
+      const overlap = current.items.findIndex((message) => incoming.has(message.id));
+      if (overlap < 0) return page;
+      return {
+        ...page,
+        nextCursor: current.nextCursor,
+        items: [...current.items.slice(0, overlap), ...page.items],
+      };
+    });
+  }, [messageEndpoint]);
+
+  async function loadOlderMessages() {
+    if (!olderCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const older = await api<MessagePage>(pageUrl(messageEndpoint, olderCursor));
+      setTranscript((current) => current?.nextCursor === olderCursor
+        ? { ...current, items: [...older.items, ...current.items], nextCursor: older.nextCursor }
+        : current);
+    } catch (error) {
+      toast.error(asApiError(error).message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
   const [loadError, setLoadError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [input, setInput, draftReady, clearDraft] = useComposerDraft(
@@ -188,7 +229,6 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
     } = {},
   ) => {
     const id = sessionId;
-    if (currentSession.current !== id) return;
     if (showLoading) setLoading(true);
     try {
       const statusRequest = api<SessionStatus>(`/api/sessions/${id}/status`, { signal });
@@ -196,18 +236,13 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         api<SessionDetail>(`/api/sessions/${id}`, { signal }),
         statusRequest,
         includeMessages
-          ? statusRequest.catch(() => null).then(() =>
-              api<ChatMessage[]>(`/api/sessions/${id}/messages`, { signal }),
-            )
-          : Promise.resolve([]),
+          ? refreshTranscript(signal)
+          : Promise.resolve(),
       ]);
 
-      if (signal?.aborted || currentSession.current !== id) return;
+      if (signal?.aborted) return;
       if (detailResult.status === "fulfilled") setDetail(detailResult.value);
       if (statusResult.status === "fulfilled") setStatus(statusResult.value);
-      if (messagesResult.status === "fulfilled" && includeMessages) {
-        setMessages(messagesResult.value);
-      }
 
       const failure = [detailResult, statusResult, messagesResult].find(
         (result) => result.status === "rejected",
@@ -218,9 +253,9 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
         setLoadError(null);
       }
     } finally {
-      if (showLoading && !signal?.aborted && currentSession.current === id) setLoading(false);
+      if (showLoading && !signal?.aborted) setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, refreshTranscript]);
 
   useEffect(() => {
     try {
@@ -242,27 +277,71 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
   const activeAgent = agentStatus === "running" || lifecycle?.activeTurn === true;
   const agentQueued = agentStatus === "queued";
   const agentBusy = activeAgent || agentQueued;
-  const shouldPoll =
-    agentStatus === "running" || agentQueued || PROVISIONING_SANDBOX.has(sandboxStatus) || sending;
-
   useEffect(() => {
-    if (!shouldPoll) return;
     const controller = new AbortController();
+    const statusUrl = `/api/sessions/${sessionId}/status`;
+    const stream = typeof EventSource === "undefined" ? null
+      : new EventSource(`${API}/api/sessions/${sessionId}/events`, { withCredentials: true });
+    let timer: ReturnType<typeof setInterval> | undefined;
     let refreshing = false;
-    const timer = setInterval(async () => {
+    let streamVersion = 0;
+    async function poll() {
       if (refreshing) return;
       refreshing = true;
+      const version = streamVersion;
       try {
-        await refresh({ includeMessages: !sending, signal: controller.signal });
+        const next = await api<SessionStatus>(statusUrl, { signal: controller.signal });
+        if (version === streamVersion && !controller.signal.aborted) setStatus(next);
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 404)) {
+          stopPolling();
+          stream?.close();
+        }
       } finally {
         refreshing = false;
       }
-    }, 3000);
-    return () => {
+    }
+    function startPolling() {
+      if (!timer && !controller.signal.aborted) timer = setInterval(poll, 3000);
+    }
+    function stopPolling() {
       clearInterval(timer);
+      timer = undefined;
+    }
+    if (stream) {
+      stream.onmessage = ({ data }) => {
+        streamVersion++;
+        stopPolling();
+        setStatus(JSON.parse(data) as SessionStatus);
+      };
+      stream.onerror = startPolling;
+    }
+    // Use HTTP while the stream is connecting or a proxy is buffering it.
+    startPolling();
+    return () => {
       controller.abort();
+      stream?.close();
+      stopPolling();
     };
-  }, [shouldPoll, sending, refresh]);
+  }, [sessionId]);
+
+  const messageVersion = status?.messageVersion;
+  const loadedVersion = transcript?.version;
+  useEffect(() => {
+    if (loadedVersion === undefined || messageVersion === undefined || loadedVersion >= messageVersion) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function sync() {
+      void refreshTranscript(controller.signal).catch(() => {
+        if (!controller.signal.aborted) timer = setTimeout(sync, 3000);
+      });
+    }
+    sync();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [loadedVersion, messageVersion, refreshTranscript]);
 
   async function reconnect(confirmReplace = false) {
     if (!sessionId || reconnecting) return;
@@ -353,10 +432,8 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       !questionMessageId && text === input
         ? () => {
             clearDraft(input);
-            if (currentSession.current === sessionId) {
-              resetAttachments();
-              resetSkills();
-            }
+            resetAttachments();
+            resetSkills();
           }
         : null;
     setSending(true);
@@ -546,6 +623,12 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
           className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
         >
           <Conversation className="flex-1">
+            {olderCursor && (
+              <Button className="self-center" type="button" size="sm" variant="ghost"
+                disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
+                {loadingOlder ? "Loading messages?" : "Load older messages"}
+              </Button>
+            )}
             {messages.map((message) => (
               <MessageScrollerItem
                 key={message.id}

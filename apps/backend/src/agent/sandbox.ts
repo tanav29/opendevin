@@ -19,8 +19,11 @@ function provisioningCanceled(sessionId: string): boolean {
   return canceledProvisioning.has(sessionId);
 }
 
+const healthChecks = new Map<string, { expiresAt: number; result: Promise<boolean> }>();
+
 export async function killSandbox(sandboxId: string): Promise<void> {
   if (!sandboxId) return;
+  healthChecks.delete(sandboxId);
   try {
     await Sandbox.kill(sandboxId);
   } catch {
@@ -323,8 +326,23 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
 
 export async function checkSandboxAvailable(
   sandboxId: string,
+  { cached = false } = {},
 ): Promise<boolean> {
   if (!sandboxId) return false;
+  if (!cached) return probeSandboxHealth(sandboxId);
+  const now = Date.now();
+  const existing = healthChecks.get(sandboxId);
+  if (existing && existing.expiresAt > now) return existing.result;
+  if (healthChecks.size >= 1024) healthChecks.delete(healthChecks.keys().next().value!);
+  const entry = { expiresAt: Infinity, result: probeSandboxHealth(sandboxId) };
+  healthChecks.set(sandboxId, entry);
+  void entry.result.then((available) => {
+    entry.expiresAt = Date.now() + (available ? 15_000 : 3_000);
+  });
+  return entry.result;
+}
+
+async function probeSandboxHealth(sandboxId: string): Promise<boolean> {
   try {
     const sandbox = await Sandbox.connect(sandboxId);
     await sandbox.commands.run("pwd", { timeoutMs: 15_000 });
