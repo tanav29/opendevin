@@ -1,4 +1,5 @@
 import { Sandbox } from "e2b";
+import { Effect, Either, Exit } from "effect";
 import { prisma } from "../db/prisma.ts";
 import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "../config.ts";
 import { githubTokenForUser } from "../lib/github.ts";
@@ -173,30 +174,40 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
     data: { sandboxStatus: "creating", status: "queued", lastError: null },
   });
 
-  try {
-    if (!process.env.E2B_API_KEY) {
-      throw new Error("E2B_API_KEY is not configured");
-    }
-    const sandbox = await Sandbox.create({ timeoutMs: SANDBOX_TIMEOUT_MS });
-    if (provisioningCanceled(sessionId)) {
-      await killSandbox(sandbox.sandboxId);
-      return false;
-    }
+  const repo = existing.project.repo?.trim();
+  let createdSandboxId: string | undefined;
+  const create = Effect.tryPromise({
+    try: async () => {
+      if (!process.env.E2B_API_KEY) {
+        throw new Error("E2B_API_KEY is not configured");
+      }
+      const sandbox = await Sandbox.create({ timeoutMs: SANDBOX_TIMEOUT_MS });
+      createdSandboxId = sandbox.sandboxId;
+      return sandbox;
+    },
+    catch: (error) => error,
+  });
+  const resource = Effect.acquireRelease(create, (sandbox, exit) =>
+    // A successful result transfers ownership to the persisted session.
+    Exit.isSuccess(exit) && exit.value === true
+      ? Effect.void
+      : Effect.promise(() => killSandbox(sandbox.sandboxId)),
+  );
+
+  const configure = async (sandbox: Sandbox): Promise<boolean> => {
+    if (provisioningCanceled(sessionId)) return false;
     await ensureRipgrep(sandbox);
-    await prisma.projectSession.update({
-      where: { id: sessionId },
+    if (provisioningCanceled(sessionId)) return false;
+    const published = await prisma.projectSession.updateMany({
+      where: { id: sessionId, sandboxStatus: "creating", status: "queued" },
       data: {
         sandboxId: sandbox.sandboxId,
-        sandboxStatus: existing.project.repo?.trim() ? "cloning" : "setting-up",
+        sandboxStatus: isRepoUrl(repo) ? "cloning" : "setting-up",
         status: "queued",
       },
     });
-    if (provisioningCanceled(sessionId)) {
-      await killSandbox(sandbox.sandboxId);
-      return false;
-    }
+    if (published.count !== 1 || provisioningCanceled(sessionId)) return false;
 
-    const repo = existing.project.repo?.trim();
     if (isRepoUrl(repo)) {
       try {
         const token = await githubTokenForUser(existing.project.userId);
@@ -206,6 +217,7 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
           existing.branch || "",
           token,
         );
+        if (provisioningCanceled(sessionId)) return false;
         if (
           existing.baseBranch &&
           existing.baseBranch === existing.branch &&
@@ -217,31 +229,21 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
           });
         }
       } catch (error) {
-        await killSandbox(sandbox.sandboxId);
-        await prisma.projectSession.update({
-          where: { id: sessionId },
-          data: {
-            sandboxId: "",
-            sandboxStatus: "error",
-            status: "failed",
-            lastError:
-              error instanceof Error
-                ? error.message
-                : "Repository clone failed",
-          },
-        });
-        return false;
+        throw error instanceof Error
+          ? error
+          : new Error("Repository clone failed");
       }
-    }
-    if (provisioningCanceled(sessionId)) {
-      await killSandbox(sandbox.sandboxId);
-      return false;
-    }
-    if (isRepoUrl(repo)) {
-      await prisma.projectSession.update({
-        where: { id: sessionId },
+      if (provisioningCanceled(sessionId)) return false;
+      const settingUp = await prisma.projectSession.updateMany({
+        where: {
+          id: sessionId,
+          sandboxId: sandbox.sandboxId,
+          sandboxStatus: "cloning",
+          status: "queued",
+        },
         data: { sandboxStatus: "setting-up", status: "queued" },
       });
+      if (settingUp.count !== 1 || provisioningCanceled(sessionId)) return false;
     }
 
     // Project setup script (env install, e.g. `pnpm install`). Runs once after
@@ -253,42 +255,24 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
       (existing.project as { envVars?: string }).envVars,
     );
     if (setup) {
-      try {
-        const out = await runSandbox(
-          sandbox,
-          setup.slice(0, 2000),
-          WORKSPACE_PATH,
-          300_000,
-          envs,
+      const out = await runSandbox(
+        sandbox,
+        setup.slice(0, 2000),
+        WORKSPACE_PATH,
+        300_000,
+        envs,
+      ).catch((error: unknown) => {
+        throw new Error(
+          error instanceof Error
+            ? `Setup failed: ${error.message}`.slice(0, 500)
+            : "Setup failed",
         );
-        if (out.exitCode !== 0) {
-          await killSandbox(sandbox.sandboxId);
-          await prisma.projectSession.update({
-            where: { id: sessionId },
-            data: {
-              sandboxId: "",
-              sandboxStatus: "error",
-              status: "failed",
-              lastError: `Setup script exited ${out.exitCode}: ${(out.stderr || out.stdout).slice(0, 500)}`,
-            },
-          });
-          return false;
-        }
-      } catch (error) {
-        await killSandbox(sandbox.sandboxId);
-        await prisma.projectSession.update({
-          where: { id: sessionId },
-          data: {
-            sandboxId: "",
-            sandboxStatus: "error",
-            status: "failed",
-            lastError:
-              error instanceof Error
-                ? `Setup failed: ${error.message}`.slice(0, 500)
-                : "Setup failed",
-          },
-        });
-        return false;
+      });
+      if (provisioningCanceled(sessionId)) return false;
+      if (out.exitCode !== 0) {
+        throw new Error(
+          `Setup script exited ${out.exitCode}: ${(out.stderr || out.stdout).slice(0, 500)}`,
+        );
       }
     }
 
@@ -296,12 +280,14 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
       sandbox,
       WORKSPACE_PATH,
     ).catch(() => null);
-    if (provisioningCanceled(sessionId)) {
-      await killSandbox(sandbox.sandboxId);
-      return false;
-    }
-    await prisma.projectSession.update({
-      where: { id: sessionId },
+    if (provisioningCanceled(sessionId)) return false;
+    const adopted = await prisma.projectSession.updateMany({
+      where: {
+        id: sessionId,
+        sandboxId: sandbox.sandboxId,
+        sandboxStatus: "setting-up",
+        status: "queued",
+      },
       data: {
         sandboxStatus: "ready",
         status: "queued",
@@ -309,19 +295,44 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
         diffBaseCommit,
       },
     });
-    return true;
-  } catch (error) {
-    await prisma.projectSession.update({
-      where: { id: sessionId },
-      data: {
-        sandboxStatus: "error",
-        status: "failed",
-        lastError:
-          error instanceof Error ? error.message : "Sandbox creation failed",
-      },
-    });
-    return false;
-  }
+    return adopted.count === 1 && !provisioningCanceled(sessionId);
+  };
+
+  const result = await Effect.runPromise(
+    resource.pipe(
+      Effect.flatMap((sandbox) =>
+        Effect.tryPromise({
+          try: () => configure(sandbox),
+          catch: (error) => error,
+        }),
+      ),
+      Effect.scoped,
+      Effect.either,
+    ),
+  );
+  if (Either.isRight(result)) return result.right;
+  if (provisioningCanceled(sessionId)) return false;
+
+  await prisma.projectSession.updateMany({
+    where: {
+      id: sessionId,
+      status: "queued",
+      OR: [
+        { sandboxId: existing.sandboxId, sandboxStatus: "creating" },
+        ...(createdSandboxId
+          ? [{ sandboxId: createdSandboxId, sandboxStatus: { in: ["cloning", "setting-up", "ready"] } }]
+          : []),
+      ],
+    },
+    data: {
+      sandboxId: createdSandboxId ? "" : undefined,
+      sandboxStatus: "error",
+      status: "failed",
+      lastError:
+        result.left instanceof Error ? result.left.message : "Sandbox creation failed",
+    },
+  });
+  return false;
 }
 
 export async function checkSandboxAvailable(

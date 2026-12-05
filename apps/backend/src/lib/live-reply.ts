@@ -1,4 +1,5 @@
 import { createClient } from "@redis/client";
+import { Effect, Schedule } from "effect";
 import { LIMITS } from "../config.ts";
 import type { TurnKind } from "./lifecycle.ts";
 
@@ -77,7 +78,13 @@ export async function requestLiveStop(sessionId: string): Promise<boolean> {
   return result === "OK";
 }
 
-export async function openLiveReply(
+export type LiveReplyWriter = {
+  id: ReturnType<typeof crypto.randomUUID>;
+  append(delta: string): void;
+  recordTool(activity: ToolActivity): void;
+};
+
+export const openLiveReply = Effect.fnUntraced(function* (
   sessionId: string,
   kind: TurnKind,
   controller: AbortController,
@@ -86,22 +93,36 @@ export async function openLiveReply(
   const id = crypto.randomUUID();
   const stopKey = `${key}:stop:${id}`;
   const snapshot: LiveReply = { id, kind, content: "", tools: [] };
-  const claimed = await withRedis((client) =>
-    client.set(key, JSON.stringify(snapshot), { NX: true, EX: REPLY_TTL_SECONDS }),
+  const claimed = yield* Effect.acquireRelease(
+    Effect.promise(() =>
+      withRedis((client) =>
+        client.set(key, JSON.stringify(snapshot), { NX: true, EX: REPLY_TTL_SECONDS }),
+      ),
+    ),
+    (claimed) =>
+      claimed === "OK"
+        ? Effect.promise(() =>
+            withRedis((client) =>
+              client.eval(
+                `local current = redis.call('GET', KEYS[1])
+             if current and cjson.decode(current).id == ARGV[1] then redis.call('DEL', KEYS[1]) end
+             return redis.call('DEL', KEYS[2])`,
+                { keys: [key, stopKey], arguments: [id] },
+              ),
+            ),
+          )
+        : Effect.void,
   );
   if (claimed === null) return null;
 
   const tools = new Map<string, ToolActivity>();
   let dirty = false;
-  let pending: Promise<unknown> | undefined;
-  let timer: NodeJS.Timeout | undefined;
   if (claimed === "OK") {
     // Batch deltas and refresh the expiry during long tool calls.
-    timer = setInterval(() => {
-      if (pending) return;
+    const refresh = Effect.promise(async () => {
       const value = dirty ? JSON.stringify({ ...snapshot, tools: [...tools.values()] }) : "";
       dirty = false;
-      pending = withRedis((client) =>
+      const stopped = await withRedis((client) =>
         client.eval(
           `local current = redis.call('GET', KEYS[1])
            if not current or cjson.decode(current).id ~= ARGV[1] then return 0 end
@@ -113,16 +134,14 @@ export async function openLiveReply(
            return redis.call('EXISTS', KEYS[2])`,
           { keys: [key, stopKey], arguments: [id, value, String(REPLY_TTL_SECONDS)] },
         ),
-      )
-        .then((stopped) => {
-          if (stopped === undefined && value) dirty = true;
-          if (stopped === 1) controller.abort();
-        })
-        .finally(() => {
-          pending = undefined;
-        });
-    }, WRITE_INTERVAL_MS);
-    timer.unref();
+      );
+      if (stopped === undefined && value) dirty = true;
+      if (stopped === 1) controller.abort();
+    });
+    // Finish any in-flight Redis command before the scope deletes the reply key.
+    yield* Effect.forkScoped(
+      Effect.schedule(Effect.uninterruptible(refresh), Schedule.fixed(WRITE_INTERVAL_MS)),
+    );
   }
 
   return {
@@ -139,20 +158,5 @@ export async function openLiveReply(
       dirty = true;
       if (tools.size > 8) tools.delete(tools.keys().next().value!);
     },
-    async close() {
-      if (!timer) return;
-      clearInterval(timer);
-      await pending;
-      await withRedis((client) =>
-        client.eval(
-          `local current = redis.call('GET', KEYS[1])
-         if current and cjson.decode(current).id == ARGV[1] then redis.call('DEL', KEYS[1]) end
-         return redis.call('DEL', KEYS[2])`,
-          { keys: [key, stopKey], arguments: [id] },
-        ),
-      );
-    },
-  };
-}
-
-export type LiveReplyWriter = NonNullable<Awaited<ReturnType<typeof openLiveReply>>>;
+  } satisfies LiveReplyWriter;
+});
