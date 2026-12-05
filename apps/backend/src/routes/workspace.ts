@@ -20,7 +20,7 @@ import {
 } from "../lib/lib.ts";
 import { parseGitHubRepo, projectEnvVars, sanitizeBranch, sanitizeRel, shellQuote } from "../lib/sanitize.ts";
 import { probePort, runSandbox, waitForPort } from "../agent/sandbox.ts";
-import { activeTurns } from "../agent/chat.ts";
+import { activeTurns } from "../agent/turn.ts";
 import { GitHistoryError, readBranchCommits } from "../lib/git-history.ts";
 import { redactToolOutput } from "../agent/tools.ts";
 import {

@@ -26,19 +26,8 @@ import {
   questionnaireSchema,
 } from "../lib/questionnaire.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
-import { workspaceOperations, type TurnKind } from "../lib/lifecycle.ts";
-import {
-  openLiveReply,
-  type LiveReplyWriter,
-  type ToolActivity,
-} from "../lib/live-reply.ts";
-
-type ActiveTurn = {
-  controller: AbortController;
-  kind: TurnKind;
-  commands: Map<string, ToolActivity>;
-};
-export const activeTurns = new Map<string, ActiveTurn>();
+import type { LiveReplyWriter, ToolActivity } from "../lib/live-reply.ts";
+import { activeTurns, withAgentTurn } from "./turn.ts";
 
 function recordCommandActivity(
   sessionId: string,
@@ -54,17 +43,6 @@ function recordCommandActivity(
     if (turn.commands.size > 8)
       turn.commands.delete(turn.commands.keys().next().value!);
   };
-}
-
-export function claimAgentTurn(
-  sessionId: string,
-  kind: TurnKind,
-): AbortController | null {
-  if (activeTurns.has(sessionId) || workspaceOperations.has(sessionId))
-    return null;
-  const controller = new AbortController();
-  activeTurns.set(sessionId, { controller, kind, commands: new Map() });
-  return controller;
 }
 
 export type AgentUsage = {
@@ -383,6 +361,7 @@ export async function runAgentTurn(
   if (activeTurns.get(sessionId)?.controller !== controller) {
     throw new Error("The agent turn is not reserved for this session.");
   }
+  controller.signal.throwIfAborted();
   const result = streamAgent({ ...opts, abortSignal: controller.signal });
   const recordActivity = recordCommandActivity(sessionId, controller, reply);
   const turn = await drainAgentStream(
@@ -419,24 +398,6 @@ export async function runAgentTurn(
   });
 }
 
-export function stopAgentTurn(sessionId: string): boolean {
-  const active = activeTurns.get(sessionId);
-  if (!active) return false;
-  // Keep the reservation until the owning turn unwinds in its finally block.
-  // Releasing it here would allow a new turn to start while the aborted turn can
-  // still write a stale terminal status.
-  active.controller.abort();
-  return true;
-}
-
-export function releaseAgentTurn(
-  sessionId: string,
-  controller: AbortController,
-): void {
-  if (activeTurns.get(sessionId)?.controller === controller)
-    activeTurns.delete(sessionId);
-}
-
 export async function checkAgentModel(
   sessionId: string,
   model: string,
@@ -454,82 +415,75 @@ export async function checkAgentModel(
 
 // Run the opening prompt after provisioning, before a chat stream connects.
 export async function runInitialTurn(sessionId: string): Promise<void> {
-  let controller: AbortController | null = null;
-  let liveReply: LiveReplyWriter | null = null;
-  try {
-    controller = claimAgentTurn(sessionId, "initial");
-    if (!controller) return;
-    liveReply = await openLiveReply(sessionId, "initial", controller);
-    if (!liveReply) return;
-    const session = await prisma.projectSession.findUnique({
-      where: { id: sessionId },
-      include: { project: true },
-    });
-    if (!session || session.sandboxStatus !== "ready") return;
-    if (session.hasAssistant) return;
-
-    const modelId = session.model || env.MODEL;
-    if (await checkAgentModel(sessionId, modelId)) return;
-    if (!session.model) {
-      await prisma.projectSession.update({
+  await withAgentTurn(sessionId, "initial", async ({ controller, reply }) => {
+    try {
+      const session = await prisma.projectSession.findUnique({
         where: { id: sessionId },
-        data: { model: modelId },
+        include: { project: true },
       });
-    }
+      if (!session || session.sandboxStatus !== "ready") return;
+      if (session.hasAssistant) return;
 
-    const modelHistory = await loadToolLog(sessionId);
-    if (!modelHistory.some((m) => m.role === "user")) {
+      const modelId = session.model || env.MODEL;
+      if (await checkAgentModel(sessionId, modelId)) return;
+      if (!session.model) {
+        await prisma.projectSession.update({
+          where: { id: sessionId },
+          data: { model: modelId },
+        });
+      }
+
+      const modelHistory = await loadToolLog(sessionId);
+      if (!modelHistory.some((m) => m.role === "user")) {
+        await prisma.projectSession.update({
+          where: { id: sessionId },
+          data: {
+            status: "failed",
+            lastError: "The opening prompt is missing; start a new task.",
+          },
+        });
+        return;
+      }
+
+      const secrets = Object.values(projectEnvVars(session.project.envVars));
+      const connected = await connectSandboxTools(session.sandboxId, secrets);
+      controller.signal.throwIfAborted();
+      if (!connected) {
+        await snapshotWorkspaceDiff(sessionId);
+        await prisma.projectSession.update({
+          where: { id: sessionId },
+          data: {
+            status: "failed",
+            sandboxStatus: "error",
+            lastError:
+              "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.",
+          },
+        });
+        return;
+      }
+      const { tools, projectInstructions } = connected;
       await prisma.projectSession.update({
         where: { id: sessionId },
         data: {
-          status: "failed",
-          lastError: "The opening prompt is missing; start a new task.",
+          status: "running",
+          lastError: null,
         },
       });
-      return;
-    }
 
-    const secrets = Object.values(projectEnvVars(session.project.envVars));
-    const connected = await connectSandboxTools(session.sandboxId, secrets);
-    if (!connected) {
-      await snapshotWorkspaceDiff(sessionId);
-      await prisma.projectSession.update({
-        where: { id: sessionId },
-        data: {
-          status: "failed",
-          sandboxStatus: "error",
-          lastError:
-            "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.",
+      await runAgentTurn(
+        {
+          repo: session.project.repo,
+          branch: session.branch,
+          modelHistory,
+          tools,
+          projectInstructions,
         },
-      });
-      return;
+        { sessionId, controller, reply, secrets },
+      );
+    } catch (error) {
+      await failAgentTurn(sessionId, error, controller.signal);
     }
-    const { tools, projectInstructions } = connected;
-    controller.signal.throwIfAborted();
-    await prisma.projectSession.update({
-      where: { id: sessionId },
-      data: {
-        status: "running",
-        lastError: null,
-      },
-    });
-
-    await runAgentTurn(
-      {
-        repo: session.project.repo,
-        branch: session.branch,
-        modelHistory,
-        tools,
-        projectInstructions,
-      },
-      { sessionId, controller, reply: liveReply, secrets },
-    );
-  } catch (error) {
-    await failAgentTurn(sessionId, error, controller?.signal);
-  } finally {
-    await liveReply?.close();
-    if (controller) releaseAgentTurn(sessionId, controller);
-  }
+  });
 }
 
 export async function failAgentTurn(

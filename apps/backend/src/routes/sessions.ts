@@ -6,7 +6,7 @@ import { readMessageList } from "../db/message-list.ts";
 import { env, WORKSPACE_PATH } from "../config.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
-import { activeTurns, stopAgentTurn } from "../agent/chat.ts";
+import { activeTurns, stopAgentTurn } from "../agent/turn.ts";
 import { getLifecycle, WORKSPACE_LEASE_MS, workspaceLocked, workspaceOperations } from "../lib/lifecycle.ts";
 import { readLiveReply } from "../lib/live-reply.ts";
 import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
