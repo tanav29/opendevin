@@ -4,12 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import {
-  IconArchive,
   IconChevronDown,
-  IconInbox,
   IconLogin,
   IconPlus,
-  IconSearch,
   IconSettings,
 } from "@tabler/icons-react";
 import { Code2 } from "lucide-react";
@@ -17,7 +14,6 @@ import { Code2 } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Sidebar,
-  SidebarContent,
   SidebarFooter,
   SidebarHeader,
   SidebarInput,
@@ -34,7 +30,7 @@ import { Button } from "../ui/button";
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, state } = useSidebar();
   const [query, setQuery] = useState("");
   const auth = useSession();
   const signedIn = auth.status === "signed-in";
@@ -45,7 +41,11 @@ export function AppSidebar() {
   }
 
   return (
-    <Sidebar collapsible="icon" variant="sidebar">
+    <Sidebar
+      collapsible="offcanvas"
+      variant="sidebar"
+      inert={!isMobile && state === "collapsed" ? true : undefined}
+    >
       <SidebarHeader className="gap-2.5 px-3 pt-3 group-data-[collapsible=icon]:px-2">
         <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
           <SidebarMenuButton
@@ -59,7 +59,7 @@ export function AppSidebar() {
             </span>
             <span className="truncate">OpenDevin</span>
           </SidebarMenuButton>
-          <SidebarTrigger className="shrink-0 text-muted-foreground" />
+          {/*<SidebarTrigger className="shrink-0 text-muted-foreground" />*/}
         </div>
 
         {signedIn && (
@@ -83,7 +83,7 @@ export function AppSidebar() {
                 <Button
                   aria-label="Settings"
                   aria-current={pathname === "/home/settings" ? "page" : undefined}
-                  isActive={pathname === "/home/settings"}
+                  className="aria-[current=page]:bg-sidebar-accent"
                   size="icon"
                   render={<Link href="/home/settings" onNavigate={closeMobileSidebar} />}
                 >

@@ -136,18 +136,12 @@ function SessionRow({
           <span className="truncate text-sm leading-5 font-medium">{title}</span>
           <span className="flex min-w-0 items-center justify-between gap-2 text-xs leading-4">
             <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <IconGitBranch aria-hidden="true" className="size-3.5 shrink-0" />
               <span className="truncate">{branch}</span>
             </span>
             <span
               data-status={status}
               className="flex shrink-0 items-center gap-1.5 text-muted-foreground data-[status=error]:text-danger data-[status=interrupted]:text-warning data-[status=queued]:text-warning data-[status=running]:text-success"
             >
-              <span
-                data-status={status}
-                className="size-1.5 shrink-0 rounded-full bg-current"
-                aria-hidden="true"
-              />
               {sessionStatusLabel(status)}
             </span>
           </span>
@@ -198,9 +192,9 @@ function SessionRow({
           title="Archive session"
           disabled={archiveMutation.isPending || confirmingArchive}
           onClick={() => void confirmArchive()}
-          className="absolute top-0 right-1 flex size-8 items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors"
+          className="absolute top-2 right-2 flex items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors text-xs cursor-pointer"
         >
-          <IconArchive aria-hidden="true" className="size-4" />
+          archive
         </button>
       )}
     </SidebarMenuItem>
