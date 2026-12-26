@@ -1,10 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState } from "react";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { IconArchive, IconGitBranch } from "@tabler/icons-react";
-import { toast } from "sonner";
+import { useId } from "react";
+import { useInfiniteQuery, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 
 import {
   SidebarMenu,
@@ -13,7 +11,6 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useConfirm } from "@/components/ui/confirm";
 import { statusLabel } from "@/components/ui/status-dot";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
@@ -59,8 +56,6 @@ function SessionRow({
 }) {
   const { isMobile } = useSidebar();
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [confirmingArchive, setConfirmingArchive] = useState(false);
   const tooltipId = useId();
   const title = session.title.trim() || "Untitled session";
   const repo = session.project.repo;
@@ -74,6 +69,7 @@ function SessionRow({
       ? "error"
       : session.status;
   const archiveMutation = useMutation({
+    mutationKey: ["archive-session", session.id],
     mutationFn: () => api(`/api/sessions/${session.id}/archive`, { method: "POST" }),
     onSuccess: async () => {
       await Promise.all([
@@ -81,30 +77,14 @@ function SessionRow({
         queryClient.invalidateQueries({ queryKey: ["project-sessions"] }),
         queryClient.invalidateQueries({ queryKey: ["projects"] }),
       ]);
-      toast.success("Session archived");
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not archive session"),
+  });
+  const pendingArchives = useMutationState({
+    filters: { mutationKey: ["archive-session", session.id], exact: true, status: "pending" },
   });
 
-  async function confirmArchive() {
-    if (archiveMutation.isPending || confirmingArchive) return;
-    setConfirmingArchive(true);
-    try {
-      const accepted = await confirm({
-        title: "Archive this session?",
-        description: `“${title}” will be hidden from the workspace and its sandbox will stop. Chat history and the last recovery patch remain stored.`,
-        confirmLabel: "Archive session",
-        destructive: true,
-      });
-      if (accepted) archiveMutation.mutate();
-    } finally {
-      setConfirmingArchive(false);
-    }
-  }
-
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem hidden={!session.archivedAt && pendingArchives.length > 0}>
       <Tooltip>
         <TooltipTrigger
           delay={350}
@@ -190,12 +170,19 @@ function SessionRow({
           type="button"
           aria-label={`Archive ${title}`}
           title="Archive session"
-          disabled={archiveMutation.isPending || confirmingArchive}
-          onClick={() => void confirmArchive()}
+          disabled={archiveMutation.isPending}
+          onClick={() => archiveMutation.mutate()}
           className="absolute top-2 right-2 flex items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors text-xs cursor-pointer"
         >
           archive
         </button>
+      )}
+      {archiveMutation.isError && (
+        <p role="alert" className="px-2.5 pb-2 text-xs text-destructive">
+          {archiveMutation.error instanceof Error
+            ? archiveMutation.error.message
+            : "Could not archive session"}
+        </p>
       )}
     </SidebarMenuItem>
   );
