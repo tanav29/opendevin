@@ -1,9 +1,11 @@
 import cors from "cors";
 import express from "express";
+import { createServer } from "node:http";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth/auth.ts";
 import { env, frontendOrigins, LIMITS } from "./config.ts";
 import { errorMiddleware } from "./lib/lib.ts";
+import { prisma } from "./db/prisma.ts";
 import billingRoutes, { dodoWebhook } from "./routes/billing.ts";
 import chatRoutes from "./routes/chat.ts";
 import githubRoutes from "./routes/github.ts";
@@ -38,8 +40,27 @@ app.use(
 app.use((_req, res) => res.status(404).json({ error: "Not found" }));
 app.use(errorMiddleware);
 
-app.listen(env.PORT, () => {
-  console.log("OD Backend runnning on " + env.PORT);
+const server = createServer(app).listen(env.PORT, () => {
+  console.log(`OpenDevin backend listening on port ${env.PORT}`);
 });
 
-// export default app;
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const timeout = setTimeout(() => process.exit(1), 5000).unref();
+  server.closeAllConnections();
+  server.close(async () => {
+    try {
+      await prisma.$disconnect();
+      clearTimeout(timeout);
+      process.exit(0);
+    } catch (error) {
+      console.error("Backend shutdown failed:", error);
+      process.exit(1);
+    }
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

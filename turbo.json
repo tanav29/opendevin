@@ -5,6 +5,11 @@
       "cache": false,
       "persistent": true
     },
+    "@opendevin/backend#dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["*"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "outputs": [".next/**", "dist/**"],

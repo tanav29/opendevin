@@ -3,19 +3,17 @@ import { z } from "zod";
 
 const envSchema = z.object({
   DATABASE_URL: z.string(),
-  NODE_ENV: z
-    .enum(["development", "test", "production"])
-    .default("development"),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   BETTER_AUTH_SECRET: z.string(),
   BETTER_AUTH_URL: z.string(),
   FRONTEND_ORIGINS: z.string(),
-  PORT: z.string(),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   GITHUB_CLIENT_ID: z.string(),
   GITHUB_CLIENT_SECRET: z.string(),
   MODEL: z.string(),
   OPENROUTER_API_KEY: z.string(),
   E2B_API_KEY: z.string(),
-  EXA_API_KEY: z.string(),
+  EXA_API_KEY: z.string().optional(),
   DODO_PAYMENTS_API_KEY: z.string().optional(),
   DODO_PAYMENTS_WEBHOOK_KEY: z.string().optional(),
   DODO_PAYMENTS_PRO_PRODUCT_ID: z.string().optional(),
