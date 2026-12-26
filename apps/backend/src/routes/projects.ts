@@ -13,6 +13,9 @@ import { currentUser, HttpError, ownedProject, routeParam, scheduleBackgroundTas
 import { workspaceLocked } from "../lib/lifecycle.ts";
 import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../lib/sanitize.ts";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
+import { createSessionWithSandbox } from "../agent/sandbox-quota.ts";
+import { lockAccount } from "../lib/plans.ts";
+import { requestLiveStop } from "../lib/live-reply.ts";
 import { redactToolOutput } from "../agent/tools.ts";
 
 const router = Router();
@@ -73,22 +76,37 @@ router.put("/api/projects/:id", async (req, res) => {
 });
 
 router.delete("/api/projects/:id", async (req, res) => {
-  const { project } = await ownedProject(req, routeParam(req, "id"));
-  const sessions = await prisma.projectSession.findMany({
-    where: { projectId: project.id },
-    select: { id: true, sandboxId: true, workspaceOperation: true, workspaceOperationAt: true },
+  const { project, user } = await ownedProject(req, routeParam(req, "id"));
+  const sessions = await prisma.$transaction(async (db) => {
+    await lockAccount(db, user.id);
+    await db.$queryRaw`SELECT id FROM "ProjectSession" WHERE "projectId" = ${project.id} FOR UPDATE`;
+    const existing = await db.projectSession.findMany({
+      where: { projectId: project.id },
+      select: {
+        id: true, status: true, sandboxId: true, workspaceOperation: true, workspaceOperationAt: true,
+        sandboxLeases: { select: { sandboxId: true } },
+      },
+    });
+    if (existing.some(workspaceLocked))
+      throw new HttpError(409, "Wait for the sandbox operation to finish before deleting this project.");
+    await db.sandboxLease.deleteMany({ where: { session: { projectId: project.id }, claimedAt: null } });
+    await db.project.deleteMany({ where: { id: project.id } });
+    return existing;
   });
-  if (sessions.some(workspaceLocked))
-    throw new HttpError(
-      409,
-      "Wait for sandbox replacement to finish before deleting this project.",
-    );
-  for (const s of sessions) {
-    stopAgentTurn(s.id);
-    cancelSandboxProvisioning(s.id);
-    await killSandbox(s.sandboxId);
+  const sandboxIds = new Set<string>();
+  const stops = [];
+  for (const session of sessions) {
+    if (!stopAgentTurn(session.id) && session.status === "running") stops.push(requestLiveStop(session.id));
+    cancelSandboxProvisioning(session.id);
+    if (session.sandboxId) sandboxIds.add(session.sandboxId);
+    for (const lease of session.sandboxLeases) {
+      if (lease.sandboxId) sandboxIds.add(lease.sandboxId);
+    }
   }
-  await prisma.project.delete({ where: { id: project.id } });
+  const cleanup = await Promise.allSettled([...stops, ...[...sandboxIds].map(killSandbox)]);
+  for (const result of cleanup) {
+    if (result.status === "rejected") console.error("Deleted project sandbox cleanup failed", result.reason);
+  }
   return res.json({ ok: true });
 });
 
@@ -212,25 +230,23 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
 
   const id = randomUUID();
   const messages = [chatMessage(id, "user", message)];
-  const created = await prisma.projectSession.create({
-    data: {
-      id,
-      projectId: project.id,
-      title: message.slice(0, 60),
-      status: "queued",
-      sandboxId: "",
-      sandboxStatus: "creating",
-      branch,
-      baseBranch: branch,
-      model: settings?.defaultModel || env.MODEL,
-      toolLog: JSON.stringify([{ role: "user", content: message }]),
-      messageList: messages,
-      messageVersion: messages.length,
-    },
+  const { session: created, leaseId } = await createSessionWithSandbox(user.id, {
+    id,
+    projectId: project.id,
+    title: message.slice(0, 60),
+    status: "queued",
+    sandboxId: "",
+    sandboxStatus: "creating",
+    branch,
+    baseBranch: branch,
+    model: settings?.defaultModel || env.MODEL,
+    toolLog: JSON.stringify([{ role: "user", content: message }]),
+    messageList: messages,
+    messageVersion: messages.length,
   });
 
   scheduleBackgroundTask(
-    provisionSandbox(created.id)
+    provisionSandbox(created.id, leaseId)
       .then((ready) => (ready ? runInitialTurn(created.id) : undefined))
       .catch((error) => console.error("Sandbox provisioning failed", error)),
   );

@@ -1,5 +1,3 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import "dotenv/config";
 import { z } from "zod";
 
@@ -18,6 +16,13 @@ const envSchema = z.object({
   OPENROUTER_API_KEY: z.string(),
   E2B_API_KEY: z.string(),
   EXA_API_KEY: z.string(),
+  DODO_PAYMENTS_API_KEY: z.string().optional(),
+  DODO_PAYMENTS_WEBHOOK_KEY: z.string().optional(),
+  DODO_PAYMENTS_PRO_PRODUCT_ID: z.string().optional(),
+  DODO_PAYMENTS_ENVIRONMENT: z.enum(["test_mode", "live_mode"]).default("test_mode"),
+  PRO_MODEL_ID: z.string().optional(),
+  PRO_MODEL_BASE_URL: z.string().optional(),
+  PRO_MODEL_API_KEY: z.string().optional(),
 });
 
 export const env = envSchema.parse(process.env);
@@ -28,14 +33,6 @@ export const SANDBOX_TIMEOUT_MS = 60 * 60 * 1000;
 export const TOOL_LOG_MAX_MESSAGES = 60;
 export const DIFF_MAX_BYTES = 100_000;
 export const MAX_UNTRACKED_FILES = 100;
-
-export const model =
-  env.NODE_ENV == "test"
-    ? createOpenAI({
-        baseURL: "http://127.0.0.1:4000/v1",
-        apiKey: "test",
-      }).chat(env.MODEL)
-    : createOpenRouter({ apiKey: env.OPENROUTER_API_KEY }).chat(env.MODEL);
 
 export const frontendOrigins = env.FRONTEND_ORIGINS.split(", ");
 

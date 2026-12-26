@@ -4,12 +4,12 @@ import {
   stepCountIs,
   streamText,
   type ModelMessage,
+  type LanguageModel,
   type ToolSet,
 } from "ai";
 import { redactToolOutput, truncateOutput } from "./tools.ts";
 import {
   env,
-  model,
   LIMITS,
   TOOL_LOG_MAX_MESSAGES,
   WORKSPACE_PATH,
@@ -37,6 +37,7 @@ const EMULATED_TOOL_STAGES = [
 export function streamAgent<Tools extends ToolSet>(opts: {
   repo: string | null;
   branch: string;
+  model: LanguageModel;
   modelHistory: ModelMessage[];
   tools: Tools;
   projectInstructions?: string;
@@ -45,7 +46,7 @@ export function streamAgent<Tools extends ToolSet>(opts: {
 }) {
   const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
   return streamText({
-    model,
+    model: opts.model,
     system: buildSystemPrompt(
       opts.repo,
       opts.branch,

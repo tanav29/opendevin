@@ -9,17 +9,22 @@ datasource db {
 }
 
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  image         String?
-  defaultModel  String    @default("")
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  projects      Project[]
+  id                    String                @id
+  name                  String
+  email                 String                @unique
+  emailVerified         Boolean               @default(false)
+  image                 String?
+  defaultModel          String                @default("")
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+  sessions              Session[]
+  accounts              Account[]
+  projects              Project[]
+  sandboxLeases         SandboxLease[]
+  subscriptions         BillingSubscription[]
+  dodoCustomerId        String?               @unique
+  dodoCheckoutUrl       String?
+  dodoCheckoutExpiresAt DateTime?
 }
 
 model Session {
@@ -111,7 +116,31 @@ model ProjectSession {
   workspaceOperationAt        DateTime?
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
+  sandboxLeases               SandboxLease[]
 
   @@index([projectId, archivedAt, updatedAt, id])
   @@index([archivedAt, updatedAt, id])
+}
+
+model SandboxLease {
+  id        String          @id @default(cuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId String?
+  session   ProjectSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  sandboxId String?         @unique
+  claimedAt DateTime?
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([sessionId])
+}
+
+model BillingSubscription {
+  id     String @id
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status String
+
+  @@index([userId, status])
 }

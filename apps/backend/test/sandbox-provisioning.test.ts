@@ -21,17 +21,22 @@ const projectSession = {
   findUnique: async () => {
     throw new Error("Unexpected session read");
   },
-  update: async () => {
-    throw new Error("Unexpected session update");
-  },
   updateMany: async (_args: { data: { sandboxStatus: string; diffBaseCommit?: string } }) => {
     throw new Error("Unexpected session update");
   },
 };
-Object.assign(globalThis, { prisma: { projectSession } });
+const sandboxLease = {
+  updateMany: async () => ({ count: 1 }),
+  update: async () => ({}),
+  deleteMany: async (_args: { where: { sandboxId?: string | null; id?: string } }) => ({
+    count: 1,
+  }),
+};
+Object.assign(globalThis, { prisma: { projectSession, sandboxLease } });
 const { cancelSandboxProvisioning, provisionSandbox } = await import("../src/agent/sandbox.ts");
 
 const sessionId = "session-test";
+const leaseId = "lease-test";
 const sandboxId = "sandbox-test";
 const commandResult = { exitCode: 0, stdout: "base-commit\n", stderr: "" };
 
@@ -40,11 +45,11 @@ function stubProvisioning(
   { setupScript = "", run = async (_command: string) => commandResult, failAt = "" } = {},
 ) {
   t.mock.method(projectSession, "findUnique", async () => ({
-    sandboxStatus: "pending",
+    sandboxStatus: "creating",
+    status: "queued",
     sandboxId: "",
     project: { repo: "", setupScript },
   }));
-  t.mock.method(projectSession, "update", async () => ({}));
   const updateMany = t.mock.method(
     projectSession,
     "updateMany",
@@ -65,17 +70,29 @@ function stubProvisioning(
 test("retains the sandbox after the session adopts it", async (t) => {
   const { updateMany, killed } = stubProvisioning(t);
 
-  assert.equal(await provisionSandbox(sessionId), true);
+  assert.equal(await provisionSandbox(sessionId, leaseId), true);
   assert.equal(updateMany.mock.calls.at(-1)?.arguments[0].data.diffBaseCommit, "base-commit");
   assert.deepEqual(killed, []);
+});
+
+test("does not create a sandbox after its slot was released", async (t) => {
+  t.mock.method(sandboxLease, "updateMany", async () => ({ count: 0 }));
+  const create = t.mock.method(Sandbox, "create", async () => {
+    throw new Error("A sandbox would exceed the quota");
+  });
+
+  assert.equal(await provisionSandbox(sessionId, leaseId), false);
+  assert.equal(create.mock.callCount(), 0);
 });
 
 for (const failAt of ["setting-up", "ready"]) {
   test(`kills the sandbox after a database failure writing ${failAt}`, async (t) => {
     const { updateMany, killed } = stubProvisioning(t, { failAt });
 
-    assert.equal(await provisionSandbox(sessionId), false);
+    const release = t.mock.method(sandboxLease, "deleteMany");
+    assert.equal(await provisionSandbox(sessionId, leaseId), false);
     assert.deepEqual(killed, [sandboxId]);
+    assert.deepEqual(release.mock.calls[0]?.arguments[0].where, { sandboxId });
     assert.deepEqual(updateMany.mock.calls.at(-1)?.arguments[0].data, {
       sandboxId: "",
       sandboxStatus: "error",
@@ -99,7 +116,7 @@ test("kills the sandbox when cancellation arrives during setup", async (t) => {
     },
   });
 
-  const provisioning = provisionSandbox(sessionId);
+  const provisioning = provisionSandbox(sessionId, leaseId);
   await Promise.race([setupStarted.promise, provisioning]);
   cancelSandboxProvisioning(sessionId);
   setupFinished.resolve();

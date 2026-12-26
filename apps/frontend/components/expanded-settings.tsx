@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PlanSettings, usePlanSettings } from "@/components/plan-settings";
 import {
   notificationKey,
   readNotificationPrefs,
@@ -14,6 +15,7 @@ import {
 } from "@/components/session-notifications";
 
 export function ExpandedSettings({ userId }: { userId: string }) {
+  const plan = usePlanSettings(userId);
   const settings = useQuery({
     queryKey: ["settings", userId],
     queryFn: () => api<{ defaultModel: string; systemModel: string }>("/api/settings"),
@@ -34,6 +36,8 @@ export function ExpandedSettings({ userId }: { userId: string }) {
     retry: false,
   });
   const [model, setModel] = useState("");
+  const managed = plan.data?.managedModel;
+  const usingManaged = Boolean(managed && model === managed.value);
   const [prefs, setPrefs] = useState<NotificationPrefs>({ completed: false, failed: false });
   const [permission, setPermission] = useState("unavailable");
   const [storageError, setStorageError] = useState(false);
@@ -73,6 +77,7 @@ export function ExpandedSettings({ userId }: { userId: string }) {
   }
   return (
     <div className="mt-4 space-y-4">
+      <PlanSettings plan={plan} />
       <Card>
         <CardHeader>
           <CardTitle>Model default</CardTitle>
@@ -100,11 +105,12 @@ export function ExpandedSettings({ userId }: { userId: string }) {
               }}
             >
               <label htmlFor="default-model" className="text-sm font-medium">
-                OpenRouter model ID
+                {usingManaged ? "Managed Pro model" : "OpenRouter model ID"}
               </label>
               <Input
                 id="default-model"
-                value={model}
+                value={usingManaged ? (managed?.name ?? "Managed model") : model}
+                readOnly={usingManaged}
                 onChange={(e) => {
                   setModel(e.target.value);
                   save.reset();
@@ -112,9 +118,33 @@ export function ExpandedSettings({ userId }: { userId: string }) {
                 placeholder="provider/model"
                 maxLength={200}
               />
-              <Button type="submit" size="sm" disabled={save.isPending}>
-                Save model
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={save.isPending || (usingManaged && !managed?.available)}
+                >
+                  Save model
+                </Button>
+                {(usingManaged || managed?.available) && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setModel(usingManaged ? "" : (managed?.value ?? ""));
+                      save.reset();
+                    }}
+                  >
+                    {usingManaged ? "Use OpenRouter model" : "Use managed Pro model"}
+                  </Button>
+                )}
+              </div>
+              {usingManaged && !managed?.available && (
+                <p className="text-sm text-muted-foreground">
+                  The managed model is unavailable. Sessions use the server default.
+                </p>
+              )}
               {save.isError && (
                 <p role="alert" className="text-sm text-destructive">
                   {save.error.message}

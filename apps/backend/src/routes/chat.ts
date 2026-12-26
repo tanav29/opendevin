@@ -5,7 +5,6 @@ import { prisma } from "../db/prisma.ts";
 import { chatMessage, updateMessageList } from "../db/message-list.ts";
 import {
   failAgentTurn,
-  checkAgentModel,
   runAgentTurn,
 } from "../agent/chat.ts";
 import { stopAgentTurn, withAgentTurn } from "../agent/turn.ts";
@@ -25,6 +24,7 @@ import { connectSandboxTools } from "../agent/tools.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import { answerQuestionnaire } from "../lib/questionnaire.ts";
 import { requestLiveStop } from "../lib/live-reply.ts";
+import { resolveModel } from "../lib/models.ts";
 import z from "zod";
 
 const router = Router();
@@ -83,10 +83,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
   }
 
   const modelId = session.model || env.MODEL;
-  const modelError = await checkAgentModel(session.id, modelId);
-  if (modelError) {
-    return res.status(503).json({ error: modelError });
-  }
+  const model = await resolveModel(session.project.userId, modelId);
   const turn = withAgentTurn(session.id, "chat", async ({ controller, reply }) => {
     const failTurn = (error: unknown) =>
       failAgentTurn(session.id, error, controller.signal);
@@ -170,6 +167,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
               {
                 repo: session.project.repo,
                 branch: session.branch,
+                model,
                 modelHistory,
                 tools,
                 projectInstructions,

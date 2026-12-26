@@ -73,7 +73,7 @@ REDIS_URL="redis://127.0.0.1:6379"
 BETTER_AUTH_SECRET="replace-with-a-long-random-secret"
 BETTER_AUTH_URL="http://localhost:3001"
 PORT="3001"
-FRONTEND_URL="http://localhost:3000"
+FRONTEND_ORIGINS="http://localhost:3000"
 
 GITHUB_CLIENT_ID="your-github-client-id"
 GITHUB_CLIENT_SECRET="your-github-client-secret"
@@ -85,11 +85,20 @@ E2B_API_KEY="your-e2b-api-key"
 
 `MODEL` may be a full OpenRouter model ID such as `anthropic/claude-sonnet-4`; a model without a provider prefix is automatically treated as an OpenAI model. The backend currently reads `OPENROUTER_API_KEY` and does not use a separate `OPENAI_API_KEY`.
 
-The frontend API URL can be configured with `NEXT_PUBLIC_API_URL`; see `apps/frontend/.env.example`. Set `FRONTEND_URL` to the frontend origin for authentication and CORS. Optionally set `EXA_API_KEY` to enable agent web search.
+Configure the frontend API URL with `NEXT_PUBLIC_API_URL` in `apps/frontend/.env`. Set `FRONTEND_ORIGINS` to the frontend origin for authentication and CORS. For multiple origins, list the primary origin first and separate entries with a comma and space. Optionally set `EXA_API_KEY` to enable agent web search.
 
 Set `REDIS_URL` to the same Redis instance on each backend to recover in-progress replies after a reload. Completed replies are saved to PostgreSQL. A connected chat can still stream if Redis is unconfigured or unavailable.
 
 Do not commit either environment file.
+
+## Pro billing
+
+1. Create a recurring Pro product in Dodo Payments. Set `DODO_PAYMENTS_PRO_PRODUCT_ID`, `DODO_PAYMENTS_API_KEY`, and `DODO_PAYMENTS_ENVIRONMENT` in the backend. Use `test_mode` for testing or `live_mode` for production, with credentials and product from that same mode.
+2. In Dodo Payments, add a webhook pointing to `/api/billing/dodo/webhook` on your public backend URL. Subscribe to all subscription events and set `DODO_PAYMENTS_WEBHOOK_KEY` to the webhook signing key. The API key needs access to checkout, customers, the customer portal, and subscription reads. [Dodo Payments webhook setup](https://docs.dodopayments.com/developer-resources/webhooks)
+3. Apply the Prisma migrations and restart the backend. Checkout and the customer portal return to Settings on the first `FRONTEND_ORIGINS` entry.
+4. Set `PRO_MODEL_ID`, `PRO_MODEL_BASE_URL`, and `PRO_MODEL_API_KEY` when the managed OpenAI-compatible provider is ready. Pro users can select it as their default for new sessions in Settings.
+
+Free accounts can run 5 concurrent sandboxes and Pro accounts can run 20. Settings shows occupied slots and lets users stop a sandbox while keeping the session history. When Pro ends, new allocations use the Free limit and managed-model sessions use the server default. Running sandboxes remain available until stopped or expired.
 
 ## Test chat with Emulate
 
@@ -126,7 +135,7 @@ pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000). Check the backend at [http://localhost:3001/api/health](http://localhost:3001/api/health); it should return `{ "ok": true }`.
 
-The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. The latest migration backfills transcript status from existing session JSON and adds session-list indexes. Deploy it with the matching backend version. Prisma Client is generated automatically by the backend build, or explicitly with:
+The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. Deploy migrations with the matching backend version. Prisma Client is generated automatically by the backend build, or explicitly with:
 
 ```bash
 pnpm --filter @opendevin/backend db:generate
