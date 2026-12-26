@@ -13,6 +13,7 @@ import { readLiveReply, requestLiveStop } from "../lib/live-reply.ts";
 import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
 
 const router = Router();
+const REPLACEMENT_SANDBOX_ARCHIVED_AT = new Date(0);
 
 // A database compare-and-swap also excludes requests handled by another process.
 async function lockWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>): Promise<() => Promise<void>> {
@@ -89,17 +90,18 @@ async function stopSandboxForSession(
   }
 }
 
-// Every session the user owns, newest first — powers the /s sidebar.
+// Inbox and archive are paginated independently, newest activity first.
 router.get("/api/sessions", async (req, res) => {
   const session = await currentUser(req);
   const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 200) : "";
   return res.json(await listSessions({
     project: { userId: session.user.id, repo: { not: "main-bot" } },
-    archivedAt: null,
+    archivedAt: req.query.archived === "true" ? { gt: REPLACEMENT_SANDBOX_ARCHIVED_AT } : null,
     ...(search ? {
       OR: [
         { title: { contains: search, mode: "insensitive" } },
         { project: { repo: { contains: search, mode: "insensitive" } } },
+        { branch: { contains: search, mode: "insensitive" } },
       ],
     } : {}),
   }, req.query.before));
@@ -323,7 +325,7 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
     const { session: candidate, leaseId } = await createSessionWithSandbox(owner.project.userId, {
       projectId: owner.projectId,
       title: owner.title,
-      archivedAt: new Date(),
+      archivedAt: REPLACEMENT_SANDBOX_ARCHIVED_AT,
       sandboxStatus: "creating",
       status: "queued",
       branch: owner.branch,

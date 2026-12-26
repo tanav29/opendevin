@@ -58,7 +58,10 @@ function AppShellContent({
         {isChatPreview ? (
           children
         ) : (
-          <SidebarProvider defaultOpen={defaultOpen}>
+          <SidebarProvider
+            defaultOpen={defaultOpen}
+            style={{ "--sidebar-width": "20rem" } as React.CSSProperties}
+          >
             {mounted && <AppSidebar />}
             <SidebarInset className="min-w-0 border overflow-clip">{children}</SidebarInset>
           </SidebarProvider>

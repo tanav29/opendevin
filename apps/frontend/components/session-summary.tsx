@@ -1,17 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { IconGitBranch, IconClock } from "@tabler/icons-react";
 
 import { cn } from "@/lib/utils";
 import { repoName, timeAgo, timestamp } from "@/lib/format";
 import { Archive, Box, CircleDashed, Loader } from "lucide-react";
 import { Button } from "./ui/button";
-import { useConfirm } from "./ui/confirm";
 import { api } from "@/lib/api";
-import { toast } from "sonner";
 
 export type SessionSummaryData = {
   id?: string;
@@ -93,41 +90,25 @@ export function SessionSummary({
   className?: string;
 }) {
   const queryClient = useQueryClient();
-  const confirm = useConfirm();
-  const [confirmingArchive, setConfirmingArchive] = useState(false);
   const archiveMutation = useMutation({
+    mutationKey: ["archive-session", session.id],
     mutationFn: () => api(`/api/sessions/${session.id}/archive`, { method: "POST" }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
       await queryClient.invalidateQueries({ queryKey: ["project-sessions"] });
-      toast.success("Session archived");
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "Could not archive session"),
   });
-  async function confirmArchive() {
-    if (!session.id || archiveMutation.isPending || confirmingArchive) return;
-    setConfirmingArchive(true);
-    try {
-      const ok = await confirm({
-        title: "Archive this session?",
-        description: `“${session.title || "Untitled session"}” will be hidden from the workspace and its sandbox will stop. Chat history and the last recovery patch remain stored.`,
-        confirmLabel: "Archive session",
-        destructive: true,
-      });
-      if (ok) archiveMutation.mutate();
-    } finally {
-      setConfirmingArchive(false);
-    }
-  }
+  const pendingArchives = useMutationState({
+    filters: { mutationKey: ["archive-session", session.id], exact: true, status: "pending" },
+  });
   const classes = cn(
-    "flex min-w-0 items-start gap-3 px-4 py-3 transition-colors",
+    "flex min-w-0 flex-wrap items-start gap-3 px-4 py-3 transition-colors",
     href && "hover:bg-muted/50",
     className,
   );
 
   return (
-    <div className={classes}>
+    <div className={classes} hidden={pendingArchives.length > 0}>
       {href ? (
         <Link href={href} className="flex min-w-0 flex-1 items-start gap-3">
           <SummaryContent session={session} showRepo={showRepo} />
@@ -143,11 +124,18 @@ export function SessionSummary({
         size="icon-xs"
         aria-label="Archive session"
         title="Archive session and stop sandbox"
-        disabled={!session.id || archiveMutation.isPending || confirmingArchive}
-        onClick={() => void confirmArchive()}
+        disabled={!session.id || archiveMutation.isPending}
+        onClick={() => archiveMutation.mutate()}
       >
         <Archive />
       </Button>
+      {archiveMutation.isError && (
+        <p role="alert" className="w-full text-xs text-destructive">
+          {archiveMutation.error instanceof Error
+            ? archiveMutation.error.message
+            : "Could not archive session"}
+        </p>
+      )}
     </div>
   );
 }

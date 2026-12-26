@@ -2,321 +2,146 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo, useState } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   IconChevronDown,
-  IconFolder,
-  IconSearch,
+  IconLogin,
+  IconPlus,
   IconSettings,
-  IconSparkles,
 } from "@tabler/icons-react";
+import { Code2 } from "lucide-react";
 
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Sidebar,
-  SidebarContent,
   SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInput,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarMenuSkeleton,
   SidebarRail,
+  SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { statusLabel } from "@/components/ui/status-dot";
 import { useSession } from "@/hooks/use-session";
-import { api } from "@/lib/api";
-import { pageUrl, uniqueItems, type Page } from "@/lib/page";
-import { Code2 } from "lucide-react";
-
-type Project = { id: string; repo: string; updatedAt?: string; _count: { sessions: number } };
-type Session = {
-  id: string;
-  title: string;
-  status: string;
-  sandboxStatus: string;
-  branch: string;
-  updatedAt: string;
-  projectId: string;
-  project: { id: string; repo: string };
-};
-
-const EMPTY_PROJECTS: Project[] = [];
-const EMPTY_SESSIONS: Session[] = [];
-
-function sandboxLabel(status: string) {
-  if (status === "ready") return "Ready";
-  if (status === "error") return "Failed";
-  if (["pending", "creating", "cloning", "setting-up"].includes(status)) return "Starting";
-  return status || "Unknown";
-}
+import { SidebarSessions } from "./sidebar-sessions";
+import { Button } from "../ui/button";
 
 export function AppSidebar() {
   const pathname = usePathname();
+  const { isMobile, setOpenMobile, state } = useSidebar();
   const [query, setQuery] = useState("");
   const auth = useSession();
-  const me = auth.data;
-
-  const projectsQuery = useQuery({
-    queryKey: ["projects"],
-    queryFn: () => api<Project[]>("/api/projects"),
-    enabled: auth.status === "signed-in",
-    retry: false,
-    refetchInterval: 15000,
-  });
+  const signedIn = auth.status === "signed-in";
   const search = query.trim();
-  const sessionsQuery = useInfiniteQuery({
-    queryKey: search ? ["sessions", search] : ["sessions"],
-    initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => api<Page<Session>>(pageUrl(
-      search ? `/api/sessions?q=${encodeURIComponent(search)}` : "/api/sessions",
-      pageParam,
-    ), { signal }),
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
-    enabled: auth.status === "signed-in",
-    retry: false,
-    refetchInterval: (query) => (query.state.data?.pages.length ?? 0) <= 1 ? 15000 : false,
-  });
-  const projects = projectsQuery.data ?? EMPTY_PROJECTS;
-  const sessions = sessionsQuery.data ? uniqueItems(sessionsQuery.data.pages) : EMPTY_SESSIONS;
-  const projectsLoading = auth.status === "checking" || projectsQuery.isPending;
-  const sessionsLoading = auth.status === "checking" || sessionsQuery.isPending;
 
-  const filteredProjects = useMemo(() => {
-    if (!query.trim()) return projects.slice(0, 6);
-    const q = query.toLowerCase();
-    return projects.filter((p) => p.repo.toLowerCase().includes(q)).slice(0, 6);
-  }, [projects, query]);
-
-  const filteredSessions = sessions.filter((s) => s.status !== "running" && s.status !== "queued");
-
-  const runningSessions = sessions.filter((s) => s.status === "running" || s.status === "queued");
-  const displayName =
-    me?.github.login || me?.user.name || (auth.status === "signed-out" ? "Guest" : "…");
+  function closeMobileSidebar() {
+    if (isMobile) setOpenMobile(false);
+  }
 
   return (
-    <>
-      <Sidebar collapsible="icon" variant="sidebar">
-        <SidebarHeader>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton tooltip="OpenDevin home" render={<Link href="/home" prefetch />}>
-                <Code2 className="size-4" />
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-none">
-                  <span className="truncate font-semibold text-sm">OpenDevin</span>
-                </span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarHeader>
+    <Sidebar
+      collapsible="offcanvas"
+      variant="sidebar"
+      inert={!isMobile && state === "collapsed" ? true : undefined}
+    >
+      <SidebarHeader className="gap-2.5 px-3 pt-3 group-data-[collapsible=icon]:px-2">
+        <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
+          <SidebarMenuButton
+            aria-label="OpenDevin home"
+            tooltip="OpenDevin home"
+            className="h-9 min-w-0 gap-2.5 px-0 font-semibold group-data-[collapsible=icon]:p-0!"
+            render={<Link href="/home" onNavigate={closeMobileSidebar} />}
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+              <Code2 aria-hidden="true" />
+            </span>
+            <span className="truncate">OpenDevin</span>
+          </SidebarMenuButton>
+          {/*<SidebarTrigger className="shrink-0 text-muted-foreground" />*/}
+        </div>
 
-        <SidebarContent>
-          {(auth.status === "signed-out" || auth.status === "unavailable") && (
-            <SidebarGroup>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      tooltip="Sign in"
-                      render={<Link href="/home/login" prefetch />}
-                    >
-                      <IconSparkles />
-                      <span>Sign in</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          )}
+        {signedIn && (
+          <>
+            <div className="flex group-data-[collapsible=icon]:hidden">
 
-          {auth.status === "signed-in" && (
-            <>
-              <div className="px-2 pt-1 group-data-[collapsible=icon]:hidden">
-                <div className="relative">
-                  <IconSearch className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <SidebarInput
-                    aria-label="Filter projects and sessions"
-                    placeholder="Search…"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    className="h-8 pl-8 text-[13px]"
-                  />
-                </div>
-              </div>
+              <SidebarInput
+                aria-label="Search sessions"
+                placeholder="Search sessions…"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
 
-              {runningSessions.length > 0 && (
-                <Collapsible defaultOpen className="group/collapsible">
-                  <SidebarGroup>
-                    <SidebarGroupLabel render={<CollapsibleTrigger />}>
-                      Running tasks
-                      <IconChevronDown className="ml-auto size-4 transition-transform group-data-open/collapsible:rotate-180" />
-                    </SidebarGroupLabel>
-                    <CollapsibleContent>
-                      <SidebarGroupContent>
-                        <SidebarMenu>
-                          {runningSessions.map((s) => (
-                            <SidebarMenuItem key={s.id}>
-                              <SidebarMenuButton
-                                size="sm"
-                                isActive={pathname === `/home/s/${s.id}`}
-                                tooltip={s.title}
-                                render={<Link href={`/home/s/${s.id}`} prefetch />}
-                              >
-                                <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                              </SidebarMenuButton>
-                            </SidebarMenuItem>
-                          ))}
-                        </SidebarMenu>
-                      </SidebarGroupContent>
-                    </CollapsibleContent>
-                  </SidebarGroup>
-                </Collapsible>
-              )}
+                <Button
+                  aria-label="New session"
+                    size="icon"
+                  render={<Link href="/home" onNavigate={closeMobileSidebar} />}
+                >
+                  <IconPlus aria-hidden="true" />
+                </Button>
+                <Button
+                  aria-label="Settings"
+                  aria-current={pathname === "/home/settings" ? "page" : undefined}
+                  className="aria-[current=page]:bg-sidebar-accent"
+                  size="icon"
+                  render={<Link href="/home/settings" onNavigate={closeMobileSidebar} />}
+                >
+                  <IconSettings aria-hidden="true" />
+                </Button>
+            </div>
+          </>
+        )}
 
-              <Collapsible defaultOpen className="group/collapsible">
-                <SidebarGroup>
-                  <SidebarGroupLabel render={<CollapsibleTrigger />}>
-                    Sessions
-                    <IconChevronDown className="ml-auto size-4 transition-transform group-data-open/collapsible:rotate-180" />
-                  </SidebarGroupLabel>
-                  <CollapsibleContent>
-                    <SidebarGroupContent>
-                      <SidebarMenu>
-                        {sessionsLoading ? (
-                          <>
-                            {[0, 1, 2, 3].map((i) => (
-                              <SidebarMenuItem key={i}>
-                                <SidebarMenuSkeleton />
-                              </SidebarMenuItem>
-                            ))}
-                          </>
-                        ) : filteredSessions.length === 0 ? (
-                          <p className="px-2 py-2 text-[12px] text-muted-foreground group-data-[collapsible=icon]:hidden">
-                            No sessions.
-                          </p>
-                        ) : (
-                          filteredSessions.map((s) => {
-                            const active = pathname === `/home/s/${s.id}`;
-                            return (
-                              <SidebarMenuItem key={s.id}>
-                                <SidebarMenuButton
-                                  size={"sm"}
-                                  isActive={active}
-                                  tooltip={`${s.title} · Agent ${s.status === "queued" ? "waiting" : statusLabel(s.status)} · Sandbox ${sandboxLabel(s.sandboxStatus)}`}
-                                  render={<Link href={`/home/s/${s.id}`} prefetch />}
-                                >
-                                  <span className="min-w-0 flex-1 truncate">{s.title}</span>
-                                </SidebarMenuButton>
-                              </SidebarMenuItem>
-                            );
-                          })
-                        )}
-                        {sessionsQuery.hasNextPage && (
-                          <SidebarMenuItem>
-                            <SidebarMenuButton disabled={sessionsQuery.isFetching}
-                              onClick={() => void sessionsQuery.fetchNextPage()}>
-                              {sessionsQuery.isFetchingNextPage ? "Loading sessions?" :
-                                sessionsQuery.isFetchNextPageError ? "Retry loading sessions" : "Load older sessions"}
-                            </SidebarMenuButton>
-                          </SidebarMenuItem>
-                        )}
-                      </SidebarMenu>
-                    </SidebarGroupContent>
-                  </CollapsibleContent>
-                </SidebarGroup>
-              </Collapsible>
-
-              <Collapsible defaultOpen className="group/collapsible">
-                <SidebarGroup>
-                  <SidebarGroupLabel render={<CollapsibleTrigger />}>
-                    Projects
-                    <IconChevronDown className="ml-auto transition-transform group-data-open/collapsible:rotate-180" />
-                  </SidebarGroupLabel>
-                  <CollapsibleContent>
-                    <SidebarGroupContent>
-                      <SidebarMenu>
-                        {projectsLoading ? (
-                          <>
-                            {[0, 1, 2].map((i) => (
-                              <SidebarMenuItem key={i}>
-                                <SidebarMenuSkeleton showIcon />
-                              </SidebarMenuItem>
-                            ))}
-                          </>
-                        ) : filteredProjects.length === 0 ? (
-                          <p className="px-2 py-2 text-[12px] text-muted-foreground group-data-[collapsible=icon]:hidden">
-                            {projects.length === 0 ? "No workspaces yet." : "No matches."}
-                          </p>
-                        ) : (
-                          filteredProjects.map((p) => {
-                            const active = pathname === `/home/p/${p.id}`;
-                            const count = p._count?.sessions ?? 0;
-                            return (
-                              <SidebarMenuItem key={p.id}>
-                                <SidebarMenuButton
-                                  isActive={active}
-                                  tooltip={p.repo || "Empty sandbox"}
-                                  render={<Link href={`/home/p/${p.id}`} prefetch />}
-                                >
-                                  <IconFolder className="shrink-0 text-muted-foreground" />
-                                  <span className="min-w-0 flex-1 truncate">
-                                    {p.repo
-                                      ? p.repo.split("/").slice(-2).join("/")
-                                      : "Empty sandbox"}
-                                  </span>
-                                </SidebarMenuButton>
-                                {count > 0 && <SidebarMenuBadge>{count}</SidebarMenuBadge>}
-                              </SidebarMenuItem>
-                            );
-                          })
-                        )}
-                      </SidebarMenu>
-                    </SidebarGroupContent>
-                  </CollapsibleContent>
-                </SidebarGroup>
-              </Collapsible>
-            </>
-          )}
-        </SidebarContent>
-
-        <SidebarFooter>
+        {(auth.status === "signed-out" || auth.status === "unavailable") && (
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
-                size="lg"
-                tooltip={displayName}
-                render={
-                  <Link href={auth.status === "signed-in" ? "/home/settings" : "/home/login"} prefetch />
-                }
+                tooltip="Sign in"
+                render={<Link href="/home/login" onNavigate={closeMobileSidebar} />}
               >
-                {me?.github.avatarUrl || me?.user.image ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={me.github.avatarUrl || me.user.image || ""}
-                    alt=""
-                    className="size-7 shrink-0 rounded-full border border-border"
-                  />
-                ) : (
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-card text-xs text-muted-foreground">
-                    {displayName.slice(0, 1).toUpperCase()}
-                  </span>
-                )}
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5 leading-none">
-                  <span className="truncate text-[13px] font-medium">{displayName}</span>
-                </span>
-                <IconSettings className="ml-auto shrink-0 text-muted-foreground" />
+                <IconLogin aria-hidden="true" />
+                <span>Sign in</span>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
-        </SidebarFooter>
-        <SidebarRail />
-      </Sidebar>
-    </>
+        )}
+      </SidebarHeader>
+
+      {signedIn && (
+        <>
+<div className="h-full p-2 overflow-scroll scrollbar-none">
+          <SidebarSessions
+                search={search}
+                pathname={pathname}
+                onNavigate={closeMobileSidebar}
+              />
+</div>
+          <SidebarFooter className="shrink-0 border-t border-sidebar-border px-2 group-data-[collapsible=icon]:hidden">
+            <Collapsible>
+              <CollapsibleTrigger className="flex w-full items-center gap-2  text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-sidebar-foreground p-1">
+                Archived sessions
+                <IconChevronDown
+                  aria-hidden="true"
+                  className="ml-auto size-3.5 transition-transform group-data-open:rotate-180"
+                />
+              </CollapsibleTrigger>
+              <CollapsibleContent className="max-h-[38svh] overflow-y-auto overscroll-contain">
+                <nav aria-label="Archived sessions" className="pt-1.5">
+                  <SidebarSessions
+                    archived
+                    search={search}
+                    pathname={pathname}
+                    onNavigate={closeMobileSidebar}
+                  />
+                </nav>
+              </CollapsibleContent>
+            </Collapsible>
+          </SidebarFooter>
+        </>
+      )}
+
+      <SidebarRail />
+    </Sidebar>
   );
 }
