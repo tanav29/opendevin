@@ -1,4 +1,5 @@
 import type { Prisma } from "../generated/prisma/client.ts";
+import { env } from "../config.ts";
 import { HttpError } from "../lib/lib.ts";
 import { prisma } from "./prisma.ts";
 
@@ -18,7 +19,7 @@ export async function listSessions(where: Prisma.ProjectSessionWhereInput, befor
     where,
     select: {
       id: true, title: true, status: true, sandboxStatus: true, branch: true,
-      updatedAt: true, createdAt: true, projectId: true,
+      updatedAt: true, createdAt: true, projectId: true, model: true, archivedAt: true,
       project: { select: { id: true, repo: true } },
     },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
@@ -27,5 +28,8 @@ export async function listSessions(where: Prisma.ProjectSessionWhereInput, befor
   const hasMore = items.length > PAGE_SIZE;
   if (hasMore) items.pop();
   const last = items.at(-1);
-  return { items, nextCursor: hasMore && last ? `${last.updatedAt.toISOString()}|${last.id}` : null };
+  return {
+    items: items.map((item) => ({ ...item, model: item.model || env.MODEL })),
+    nextCursor: hasMore && last ? `${last.updatedAt.toISOString()}|${last.id}` : null,
+  };
 }
