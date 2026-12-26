@@ -60,7 +60,7 @@ function AppShellContent({
         ) : (
           <SidebarProvider
             defaultOpen={defaultOpen}
-            style={{ "--sidebar-width": "20rem" } as React.CSSProperties}
+            style={{ "--sidebar-width": "17rem" } as React.CSSProperties}
           >
             {mounted && <AppSidebar />}
             <SidebarInset className="min-w-0 border overflow-clip">{children}</SidebarInset>

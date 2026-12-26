@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import type { Page } from "@/lib/page";
-import { useSession } from "@/hooks/use-session";
+import { useWorkspaceUser } from "@/components/layout/workspace-auth";
 
 export type NotificationPrefs = { completed: boolean; failed: boolean };
 export const notificationKey = (id: string) => `notifications:${id}`;
@@ -18,10 +18,8 @@ export function readNotificationPrefs(id: string): NotificationPrefs {
 }
 
 export function SessionNotifications() {
-  const auth = useSession();
-  const userId = auth.data?.user.id;
+  const userId = useWorkspaceUser().user.id;
   useEffect(() => {
-    if (!userId) return;
     let previous: Map<string, string> | null = null;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -30,7 +28,7 @@ export function SessionNotifications() {
         const { items: sessions } =
           await api<Page<{ id: string; title: string; status: string }>>("/api/sessions");
         if (stopped) return;
-        const prefs = readNotificationPrefs(userId!);
+        const prefs = readNotificationPrefs(userId);
         const next = new Map<string, string>();
         for (const session of sessions) {
           next.set(session.id, session.status);

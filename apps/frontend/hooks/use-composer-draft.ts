@@ -1,14 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useSession } from "@/hooks/use-session";
+import { useWorkspaceUser } from "@/components/layout/workspace-auth";
 
 export function useComposerDraft(scope: string | null) {
-  const auth = useSession();
-  const key =
-    auth.status === "signed-in" && scope
-      ? `opendevin:draft:${JSON.stringify([auth.data.user.id, scope])}`
-      : null;
+  const user = useWorkspaceUser();
+  const key = scope ? `opendevin:draft:${JSON.stringify([user.user.id, scope])}` : null;
   const [draft, setDraft] = useState<{ key: string | null; text: string }>({ key: null, text: "" });
   const currentDraft = useRef(draft);
   currentDraft.current = draft;

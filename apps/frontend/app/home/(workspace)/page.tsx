@@ -1,9 +1,8 @@
-"use client";
+﻿"use client";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { IconTerminal } from "@tabler/icons-react";
 
-import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/layout/page-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,10 +10,7 @@ import TaskForm from "@/components/task-form";
 import { ApiErrorState } from "@/components/api-error-state";
 import { api } from "@/lib/api";
 import { pageUrl, type Page } from "@/lib/page";
-import { useSession } from "@/hooks/use-session";
 import { SessionSummary } from "@/components/session-summary";
-import { redirect } from "next/navigation";
-import { IconCode, IconRefresh } from "@tabler/icons-react";
 
 type Project = {
   id: string;
@@ -35,48 +31,10 @@ type Session = {
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_SESSIONS: Session[] = [];
 
-function AuthChecking() {
-  return (
-    <main className="min-h-svh flex items-center justify-center bg-background px-6">
-      <div className="flex max-w-sm flex-col items-center text-center">
-        <div className="mb-5 flex size-11 items-center justify-center rounded-xl border bg-card shadow-sm">
-          <IconCode className="size-5 text-muted-foreground" />
-        </div>
-        <p className="font-serif text-lg font-medium">OpenDevin</p>
-        <p className="mt-2 text-sm text-muted-foreground">Checking your session…</p>
-        <div className="mt-5 h-1 w-24 overflow-hidden rounded-full bg-muted">
-          <div className="h-full w-1/2 animate-pulse rounded-full bg-foreground" />
-        </div>
-      </div>
-    </main>
-  );
-}
-
-function AuthUnavailable({ onRetry }: { onRetry: () => void }) {
-  return (
-    <main className="min-h-svh flex items-center justify-center bg-background px-6">
-      <div className="w-full max-w-sm text-center">
-        <div className="mb-5 flex size-11 items-center justify-center rounded-xl border bg-card shadow-sm">
-          <IconCode className="size-5 text-muted-foreground" />
-        </div>
-        <h1 className="font-serif text-lg font-medium">OpenDevin is temporarily unavailable</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          We couldn&apos;t verify your session. Check your connection and try again.
-        </p>
-        <Button className="mt-5" size="sm" variant="outline" onClick={onRetry}>
-          <IconRefresh className="size-4" /> Try again
-        </Button>
-      </div>
-    </main>
-  );
-}
-
 export default function Home() {
-  const auth = useSession();
   const projectsQuery = useQuery({
     queryKey: ["projects"],
     queryFn: () => api<Project[]>("/api/projects"),
-    enabled: auth.status === "signed-in",
     retry: false,
   });
   const sessionsQuery = useInfiniteQuery({
@@ -85,22 +43,14 @@ export default function Home() {
     queryFn: ({ pageParam, signal }) =>
       api<Page<Session>>(pageUrl("/api/sessions", pageParam), { signal }),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
-    enabled: auth.status === "signed-in",
     retry: false,
   });
   const projects = projectsQuery.data ?? EMPTY_PROJECTS;
   const sessions = sessionsQuery.data?.pages[0]?.items ?? EMPTY_SESSIONS;
-  const loading =
-    auth.status === "signed-in" && (projectsQuery.isPending || sessionsQuery.isPending);
+  const loading = projectsQuery.isPending || sessionsQuery.isPending;
   const hasWorkspaceData = projectsQuery.data !== undefined || sessionsQuery.data !== undefined;
   const workspaceError = projectsQuery.error || sessionsQuery.error;
   const recent = sessions.slice(0, 5);
-
-  if (auth.status === "checking") return <AuthChecking />;
-  if (auth.status === "unavailable") {
-    return <AuthUnavailable onRetry={() => void auth.refetch()} />;
-  }
-  if (auth.status === "signed-out") redirect("/home/login");
 
   if ((projectsQuery.isError || sessionsQuery.isError) && !hasWorkspaceData) {
     return (
