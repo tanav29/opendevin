@@ -8,12 +8,7 @@ import {
   type ToolSet,
 } from "ai";
 import { redactToolOutput, truncateOutput } from "./tools.ts";
-import {
-  env,
-  LIMITS,
-  TOOL_LOG_MAX_MESSAGES,
-  WORKSPACE_PATH,
-} from "../config.ts";
+import { env, LIMITS, TOOL_LOG_MAX_MESSAGES, WORKSPACE_PATH } from "../config.ts";
 import { prisma } from "../db/prisma.ts";
 
 export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
@@ -22,15 +17,7 @@ export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 const EMULATED_TOOL_STAGES = [
   ["runCommand"],
   ["writeFile", "updatePlan"],
-  [
-    "listFiles",
-    "readFile",
-    "editFile",
-    "grep",
-    "shareFile",
-    "runCommand",
-    "webSearch",
-  ],
+  ["listFiles", "readFile", "editFile", "grep", "shareFile", "runCommand", "webSearch"],
   ["updatePlan", "ask_user"],
 ];
 
@@ -47,21 +34,15 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
   return streamText({
     model: opts.model,
-    system: buildSystemPrompt(
-      opts.repo,
-      opts.branch,
-      opts.projectInstructions,
-      opts.skills,
-    ),
+    system: buildSystemPrompt(opts.repo, opts.branch, opts.projectInstructions, opts.skills),
     messages: opts.modelHistory,
     prepareStep: ({ messages, stepNumber }) => ({
       messages: compactToolContext(messages),
       activeTools:
         env.NODE_ENV === "test"
-          ? (resumesQuestion
-              ? []
-              : (EMULATED_TOOL_STAGES[stepNumber] ?? [])
-            ).filter((name) => Object.hasOwn(opts.tools, name))
+          ? (resumesQuestion ? [] : (EMULATED_TOOL_STAGES[stepNumber] ?? [])).filter((name) =>
+              Object.hasOwn(opts.tools, name),
+            )
           : undefined,
     }),
     tools: opts.tools,
@@ -85,24 +66,17 @@ export async function loadToolLog(sessionId: string): Promise<ModelMessage[]> {
   }
 }
 
-export function sanitizeToolHistory(
-  messages: ModelMessage[],
-  secrets: string[],
-): ModelMessage[] {
+export function sanitizeToolHistory(messages: ModelMessage[], secrets: string[]): ModelMessage[] {
   const clean = (value: unknown, bound: boolean, key = ""): unknown => {
     if (typeof value === "string") {
-      if (/(?:password|secret|token|api[_-]?key|credential)/i.test(key))
-        return "[redacted]";
+      if (/(?:password|secret|token|api[_-]?key|credential)/i.test(key)) return "[redacted]";
       const safe = redactToolOutput(value, secrets);
       return bound ? truncateOutput(safe, LIMITS.toolStdoutChars) : safe;
     }
     if (Array.isArray(value)) return value.map((item) => clean(item, bound));
     if (value && typeof value === "object")
       return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [
-          key,
-          clean(item, bound, key),
-        ]),
+        Object.entries(value).map(([key, item]) => [key, clean(item, bound, key)]),
       );
     return value;
   };
@@ -112,9 +86,7 @@ export function sanitizeToolHistory(
       return {
         ...message,
         content: message.content.map((part) =>
-          part.type === "tool-call"
-            ? (clean(part, false) as typeof part)
-            : part,
+          part.type === "tool-call" ? (clean(part, false) as typeof part) : part,
         ),
       };
     }
@@ -130,13 +102,9 @@ export function trimToolLog(
   if (messages.length <= maxMessages) return messages;
   let start = Math.max(0, messages.length - Math.max(1, maxMessages));
   while (start > 0 && messages[start].role === "tool") start--;
-  const latestUser = messages.findLastIndex(
-    (message) => message.role === "user",
-  );
+  const latestUser = messages.findLastIndex((message) => message.role === "user");
   const recent = messages.slice(start);
-  return latestUser >= 0 && latestUser < start
-    ? [messages[latestUser], ...recent]
-    : recent;
+  return latestUser >= 0 && latestUser < start ? [messages[latestUser], ...recent] : recent;
 }
 
 const TOOL_CONTEXT_CHARS = 96_000;
@@ -200,8 +168,7 @@ export function parseSkillsBlock(text: string): SkillSelection[] {
     if (at <= 0 || at === entry.length - 1) continue;
     const source = entry.slice(0, at);
     const slug = entry.slice(at + 1);
-    if (!/^[\w.-]+\/[\w.-]+$/.test(source) || !/^[\w.+-]{1,100}$/.test(slug))
-      continue;
+    if (!/^[\w.-]+\/[\w.-]+$/.test(source) || !/^[\w.+-]{1,100}$/.test(slug)) continue;
     const key = `${source}@${slug}`;
     if (seen.has(key) || skills.length >= 10) continue;
     seen.add(key);

@@ -9,7 +9,13 @@ import { runInitialTurn } from "../agent/chat.ts";
 import { stopAgentTurn } from "../agent/turn.ts";
 import { env, LIMITS } from "../config.ts";
 import { githubRepoPath, githubRequest, githubTokenForUser } from "../lib/github.ts";
-import { currentUser, HttpError, ownedProject, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
+import {
+  currentUser,
+  HttpError,
+  ownedProject,
+  routeParam,
+  scheduleBackgroundTask,
+} from "../lib/lib.ts";
 import { workspaceLocked } from "../lib/lifecycle.ts";
 import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../lib/sanitize.ts";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
@@ -83,20 +89,30 @@ router.delete("/api/projects/:id", async (req, res) => {
     const existing = await db.projectSession.findMany({
       where: { projectId: project.id },
       select: {
-        id: true, status: true, sandboxId: true, workspaceOperation: true, workspaceOperationAt: true,
+        id: true,
+        status: true,
+        sandboxId: true,
+        workspaceOperation: true,
+        workspaceOperationAt: true,
         sandboxLeases: { select: { sandboxId: true } },
       },
     });
     if (existing.some(workspaceLocked))
-      throw new HttpError(409, "Wait for the sandbox operation to finish before deleting this project.");
-    await db.sandboxLease.deleteMany({ where: { session: { projectId: project.id }, claimedAt: null } });
+      throw new HttpError(
+        409,
+        "Wait for the sandbox operation to finish before deleting this project.",
+      );
+    await db.sandboxLease.deleteMany({
+      where: { session: { projectId: project.id }, claimedAt: null },
+    });
     await db.project.deleteMany({ where: { id: project.id } });
     return existing;
   });
   const sandboxIds = new Set<string>();
   const stops = [];
   for (const session of sessions) {
-    if (!stopAgentTurn(session.id) && session.status === "running") stops.push(requestLiveStop(session.id));
+    if (!stopAgentTurn(session.id) && session.status === "running")
+      stops.push(requestLiveStop(session.id));
     cancelSandboxProvisioning(session.id);
     if (session.sandboxId) sandboxIds.add(session.sandboxId);
     for (const lease of session.sandboxLeases) {
@@ -105,14 +121,17 @@ router.delete("/api/projects/:id", async (req, res) => {
   }
   const cleanup = await Promise.allSettled([...stops, ...[...sandboxIds].map(killSandbox)]);
   for (const result of cleanup) {
-    if (result.status === "rejected") console.error("Deleted project sandbox cleanup failed", result.reason);
+    if (result.status === "rejected")
+      console.error("Deleted project sandbox cleanup failed", result.reason);
   }
   return res.json({ ok: true });
 });
 
 router.get("/api/projects/:projectId/sessions", async (req, res) => {
   const { project } = await ownedProject(req, routeParam(req, "projectId"));
-  return res.json(await listSessions({ projectId: project.id, archivedAt: null }, req.query.before));
+  return res.json(
+    await listSessions({ projectId: project.id, archivedAt: null }, req.query.before),
+  );
 });
 
 router.get("/api/projects/:projectId/branches", async (req, res) => {

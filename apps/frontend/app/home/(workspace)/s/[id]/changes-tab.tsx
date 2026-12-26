@@ -2,7 +2,16 @@
 
 import { FileDiff } from "@pierre/diffs/react";
 import { parsePatchFiles, type FileDiffOptions, type FileDiffMetadata } from "@pierre/diffs";
-import { ArrowUpRight, ChevronRight, Download, GitBranch, GitPullRequest, Pencil, RefreshCw, RotateCcw } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Download,
+  GitBranch,
+  GitPullRequest,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { toast } from "sonner";
@@ -223,7 +232,10 @@ export default function ChangesTab({
         { method: "POST", body: JSON.stringify({ files: selectedFiles }) },
         180_000,
       );
-      const message = metadata.message.replace(/\p{Cc}+/gu, " ").trim().slice(0, 200);
+      const message = metadata.message
+        .replace(/\p{Cc}+/gu, " ")
+        .trim()
+        .slice(0, 200);
       if (!message) throw new Error("Could not generate a commit message. Try again.");
       const data = await api<{
         branch?: string;
@@ -330,12 +342,23 @@ export default function ChangesTab({
       for (const patch of parsePatchFiles(value).flatMap((item) => item.files)) {
         patches.set(patch.name, [...(patches.get(patch.name) ?? []), patch]);
       }
-    } catch { /* The raw patch remains available below. */ }
-    return { label, workspace, patches, paths: [...new Set([...(workspace ? fileStatuses.keys() : []), ...patches.keys()])] };
+    } catch {
+      /* The raw patch remains available below. */
+    }
+    return {
+      label,
+      workspace,
+      patches,
+      paths: [...new Set([...(workspace ? fileStatuses.keys() : []), ...patches.keys()])],
+    };
   };
-  const diffGroups = workspaceDiff !== null && branchDiff !== null
-    ? [makeGroup("Uncommitted changes", workspaceDiff, true), makeGroup("Branch changes", branchDiff, false)]
-    : [makeGroup("Saved changes", diff ?? "", true)];
+  const diffGroups =
+    workspaceDiff !== null && branchDiff !== null
+      ? [
+          makeGroup("Uncommitted changes", workspaceDiff, true),
+          makeGroup("Branch changes", branchDiff, false),
+        ]
+      : [makeGroup("Saved changes", diff ?? "", true)];
   const pullRequest = git?.pullRequests.find((pr) => pr.state === "open") ?? createdPr;
   const pullRequestDetails = git?.pullRequests.find((pr) => pr.number === pullRequest?.number);
   const publishing = committing || creatingPr;
@@ -493,95 +516,115 @@ export default function ChangesTab({
             </p>
           )}
           {diffGroups.map((group) => (
-            <div key={group.label} className="mx-3 my-3 overflow-hidden rounded-lg border border-border">
-              <h4 className="flex items-center justify-between bg-muted/40 px-3 py-2 font-medium"><span>{group.label}</span><span className="text-muted-foreground tabular-nums">{group.paths.length}</span></h4>
-          {group.paths.length > 0 && (
-            <ul className="divide-y divide-border border-t border-border" aria-label={group.label}>
-              {group.paths.map((path) => {
-                const file = group.workspace ? fileStatuses.get(path) : undefined;
-                const patches = group.patches.get(path);
-                const status =
-                  file?.unstaged === "?"
-                    ? "New"
-                    : [file?.staged, file?.unstaged].filter(Boolean).join(" / ");
-                const fileLabel = (
-                  <>
-                    <span className="min-w-0 flex-1 truncate font-mono" title={path}>
-                      {path}
-                    </span>
-                    {status && (
-                      <span
-                        className="shrink-0 text-[11px] text-muted-foreground"
-                        title={
-                          file?.unstaged === "?"
-                            ? "Untracked"
-                            : "Staged: " +
-                              (file?.staged || "none") +
-                              ", unstaged: " +
-                              (file?.unstaged || "none")
-                        }
-                      >
-                        {status}
-                      </span>
-                    )}
-                  </>
-                );
-                return (
-                  <li key={path} className="relative">
-                    {file && !persisted && (
-                      <Button type="button" variant="ghost" size="icon-xs" className="absolute top-1 right-2 z-10 text-muted-foreground hover:text-destructive" aria-label={`Revert ${path}`} title={`Revert ${path}`} disabled={!!reverting || publishing} onClick={() => void revertFile(path)}>
-                        <RotateCcw className="size-3.5" aria-hidden="true" />
-                      </Button>
-                    )}
-                    {file && (
-                      <label className="absolute top-0 left-1.5 z-10 flex size-7 cursor-pointer items-center justify-center rounded hover:bg-muted">
-                        <Checkbox
-                          checked={selectedFiles.includes(path)}
-                          disabled={publishing}
-                          onCheckedChange={(checked) => {
-                            setSelectedFiles((current) =>
-                              checked
-                                ? [...current, path]
-                                : current.filter((selected) => selected !== path),
-                            );
-                          }}
-                          aria-label={"Select " + path}
-                        />
-                      </label>
-                    )}
-                    {patches ? (
-                      <details className="group/file">
-                        <summary
-                          className={
-                            "flex min-h-9 cursor-pointer list-none items-center gap-1.5 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden " +
-                            (file ? "pl-9 pr-10" : "px-3")
-                          }
-                        >
-                          <ChevronRight
-                            className="size-3 shrink-0 text-muted-foreground group-open/file:rotate-90"
-                            aria-hidden="true"
-                          />
-                          {fileLabel}
-                        </summary>
-                        <div className="min-w-0 overflow-x-auto border-t border-border">
-                          {patches.map((patch, index) => (
-                            <FileDiff
-                              key={index}
-                              fileDiff={patch}
-                              options={diffOptions}
-                              className="w-full [--diffs-font-size:11px]"
+            <div
+              key={group.label}
+              className="mx-3 my-3 overflow-hidden rounded-lg border border-border"
+            >
+              <h4 className="flex items-center justify-between bg-muted/40 px-3 py-2 font-medium">
+                <span>{group.label}</span>
+                <span className="text-muted-foreground tabular-nums">{group.paths.length}</span>
+              </h4>
+              {group.paths.length > 0 && (
+                <ul
+                  className="divide-y divide-border border-t border-border"
+                  aria-label={group.label}
+                >
+                  {group.paths.map((path) => {
+                    const file = group.workspace ? fileStatuses.get(path) : undefined;
+                    const patches = group.patches.get(path);
+                    const status =
+                      file?.unstaged === "?"
+                        ? "New"
+                        : [file?.staged, file?.unstaged].filter(Boolean).join(" / ");
+                    const fileLabel = (
+                      <>
+                        <span className="min-w-0 flex-1 truncate font-mono" title={path}>
+                          {path}
+                        </span>
+                        {status && (
+                          <span
+                            className="shrink-0 text-[11px] text-muted-foreground"
+                            title={
+                              file?.unstaged === "?"
+                                ? "Untracked"
+                                : "Staged: " +
+                                  (file?.staged || "none") +
+                                  ", unstaged: " +
+                                  (file?.unstaged || "none")
+                            }
+                          >
+                            {status}
+                          </span>
+                        )}
+                      </>
+                    );
+                    return (
+                      <li key={path} className="relative">
+                        {file && !persisted && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="absolute top-1 right-2 z-10 text-muted-foreground hover:text-destructive"
+                            aria-label={`Revert ${path}`}
+                            title={`Revert ${path}`}
+                            disabled={!!reverting || publishing}
+                            onClick={() => void revertFile(path)}
+                          >
+                            <RotateCcw className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        )}
+                        {file && (
+                          <label className="absolute top-0 left-1.5 z-10 flex size-7 cursor-pointer items-center justify-center rounded hover:bg-muted">
+                            <Checkbox
+                              checked={selectedFiles.includes(path)}
+                              disabled={publishing}
+                              onCheckedChange={(checked) => {
+                                setSelectedFiles((current) =>
+                                  checked
+                                    ? [...current, path]
+                                    : current.filter((selected) => selected !== path),
+                                );
+                              }}
+                              aria-label={"Select " + path}
                             />
-                          ))}
-                        </div>
-                      </details>
-                    ) : (
-                      <div className="flex min-h-9 items-center gap-2 pr-10 pl-9">{fileLabel}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                          </label>
+                        )}
+                        {patches ? (
+                          <details className="group/file">
+                            <summary
+                              className={
+                                "flex min-h-9 cursor-pointer list-none items-center gap-1.5 hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden " +
+                                (file ? "pl-9 pr-10" : "px-3")
+                              }
+                            >
+                              <ChevronRight
+                                className="size-3 shrink-0 text-muted-foreground group-open/file:rotate-90"
+                                aria-hidden="true"
+                              />
+                              {fileLabel}
+                            </summary>
+                            <div className="min-w-0 overflow-x-auto border-t border-border">
+                              {patches.map((patch, index) => (
+                                <FileDiff
+                                  key={index}
+                                  fileDiff={patch}
+                                  options={diffOptions}
+                                  className="w-full [--diffs-font-size:11px]"
+                                />
+                              ))}
+                            </div>
+                          </details>
+                        ) : (
+                          <div className="flex min-h-9 items-center gap-2 pr-10 pl-9">
+                            {fileLabel}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           ))}
           {diff && parsedFiles.length === 0 && (
@@ -599,33 +642,70 @@ export default function ChangesTab({
             className="space-y-2 border-t border-border px-3 py-2.5"
           >
             {workspaceFiles.length > 0 && (
-              <Button size="sm" variant="outline" type="button" disabled={!canPublish} onClick={() => void commit()}>
+              <Button
+                size="sm"
+                variant="outline"
+                type="button"
+                disabled={!canPublish}
+                onClick={() => void commit()}
+              >
                 {committing ? "Generating message and pushing?" : "Commit & push"}
               </Button>
             )}
             <div className="rounded-lg border border-border bg-muted/20 p-3">
               <div className="flex items-center gap-2">
-                <GitPullRequest className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <GitPullRequest
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
                 <span className="flex-1 font-medium">Pull request</span>
                 {pullRequest ? (
-                  <a href={pullRequest.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+                  <a
+                    href={pullRequest.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  >
                     Open <ArrowUpRight className="size-3.5" aria-hidden="true" />
                   </a>
                 ) : (
-                  <Button size="sm" type="button" disabled={!canPublish} onClick={() => void createPullRequest()}>
+                  <Button
+                    size="sm"
+                    type="button"
+                    disabled={!canPublish}
+                    onClick={() => void createPullRequest()}
+                  >
                     {creatingPr ? "Creating PR?" : "Create PR"}
                   </Button>
                 )}
               </div>
               {pullRequest && (
                 <div className="mt-3 space-y-1.5">
-                  <p className="break-words font-medium">{pullRequestDetails?.title || `Pull request #${pullRequest.number}`}</p>
+                  <p className="break-words font-medium">
+                    {pullRequestDetails?.title || `Pull request #${pullRequest.number}`}
+                  </p>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
                     <span>#{pullRequest.number}</span>
                     {pullRequestDetails?.author && <span>by {pullRequestDetails.author}</span>}
-                    {pullRequestDetails?.createdAt && <time dateTime={pullRequestDetails.createdAt}>{new Date(pullRequestDetails.createdAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</time>}
-                    {pullRequestDetails?.additions != null && <span className="font-mono text-green-700 dark:text-green-400">+{pullRequestDetails.additions}</span>}
-                    {pullRequestDetails?.deletions != null && <span className="font-mono text-red-700 dark:text-red-400">?{pullRequestDetails.deletions}</span>}
+                    {pullRequestDetails?.createdAt && (
+                      <time dateTime={pullRequestDetails.createdAt}>
+                        {new Date(pullRequestDetails.createdAt).toLocaleDateString(undefined, {
+                          year: "numeric",
+                          month: "short",
+                          day: "numeric",
+                        })}
+                      </time>
+                    )}
+                    {pullRequestDetails?.additions != null && (
+                      <span className="font-mono text-green-700 dark:text-green-400">
+                        +{pullRequestDetails.additions}
+                      </span>
+                    )}
+                    {pullRequestDetails?.deletions != null && (
+                      <span className="font-mono text-red-700 dark:text-red-400">
+                        ?{pullRequestDetails.deletions}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}

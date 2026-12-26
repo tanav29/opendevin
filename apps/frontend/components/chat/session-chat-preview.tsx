@@ -242,7 +242,9 @@ export default function SessionChatPreview({
       resetAttachments();
     }
     const assistantId = nextId.current++;
-    const response = questionAnswer ? "Thanks. I’ll use your answers to continue." : mockReply(fullPrompt);
+    const response = questionAnswer
+      ? "Thanks. I’ll use your answers to continue."
+      : mockReply(fullPrompt);
     const chunks = streamChunks(response);
     const token = ++streamToken.current;
     setMessages((current) => [

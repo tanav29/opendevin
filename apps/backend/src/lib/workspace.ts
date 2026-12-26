@@ -52,7 +52,9 @@ export async function readWorkspaceDiff(
   let tracked = "";
   const diffOptions = "--no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/";
   const pathArgs = selectedPaths?.length ? " " + selectedPaths.map(shellQuote).join(" ") : "";
-  const head = await run(`git diff ${diffOptions} ${shellQuote(baseCommit || "HEAD")} --${pathArgs}`);
+  const head = await run(
+    `git diff ${diffOptions} ${shellQuote(baseCommit || "HEAD")} --${pathArgs}`,
+  );
   if (head.exitCode === 0 || head.exitCode === 1) {
     tracked = head.stdout || "";
   } else if (baseCommit) {
@@ -71,7 +73,9 @@ export async function readWorkspaceDiff(
 
   const listed = await run("git ls-files --others --exclude-standard -z");
   if (listed.exitCode !== 0) throw new Error("Could not list untracked workspace files.");
-  const untrackedNames = listed.stdout.split("\0").filter((name) => name && (!selectedPaths?.length || selectedPaths.includes(name)));
+  const untrackedNames = listed.stdout
+    .split("\0")
+    .filter((name) => name && (!selectedPaths?.length || selectedPaths.includes(name)));
   let truncated = untrackedNames.length > MAX_UNTRACKED_FILES;
 
   let diff = tracked;
@@ -109,8 +113,7 @@ export async function captureWorkspaceDiff(session: SessionDiffSource) {
   const patch = await readWorkspaceDiff(sandbox, WORKSPACE_PATH, diffBaseCommit);
 
   // Keep the previous patch visible until the replacement has changes of its own.
-  if (session.lastDiffFromReplacedSandbox && session.lastDiff && !patch.diff)
-    return null;
+  if (session.lastDiffFromReplacedSandbox && session.lastDiff && !patch.diff) return null;
   if (
     !session.lastDiffFromReplacedSandbox &&
     session.lastDiffAt &&

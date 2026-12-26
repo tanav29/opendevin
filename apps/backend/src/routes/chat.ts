@@ -3,22 +3,11 @@ import { createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
 import { chatMessage, updateMessageList } from "../db/message-list.ts";
-import {
-  failAgentTurn,
-  runAgentTurn,
-} from "../agent/chat.ts";
+import { failAgentTurn, runAgentTurn } from "../agent/chat.ts";
 import { stopAgentTurn, withAgentTurn } from "../agent/turn.ts";
-import {
-  ensureSkillsIgnored,
-  readWorkspaceHead,
-} from "../lib/workspace.ts";
+import { ensureSkillsIgnored, readWorkspaceHead } from "../lib/workspace.ts";
 import { env, LIMITS, WORKSPACE_PATH } from "../config.ts";
-import {
-  HttpError,
-  ownedSession,
-  routeParam,
-  scheduleBackgroundTask,
-} from "../lib/lib.ts";
+import { HttpError, ownedSession, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
 import { loadToolLog, parseSkillsBlock } from "../agent/agent.ts";
 import { connectSandboxTools } from "../agent/tools.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
@@ -51,20 +40,14 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
         error: `Message is too long: max ${LIMITS.messageChars.toLocaleString()} characters.`,
       });
     }
-    const invalidMessage = parsed.error.issues.some(
-      (issue) => issue.path[0] === "message",
-    );
+    const invalidMessage = parsed.error.issues.some((issue) => issue.path[0] === "message");
     return res.status(400).json({
-      error: invalidMessage
-        ? "A message is required."
-        : "A questionnaire message ID is required.",
+      error: invalidMessage ? "A message is required." : "A questionnaire message ID is required.",
     });
   }
   const { message: prompt, questionAnswer } = parsed.data;
   if (session.archivedAt) {
-    return res
-      .status(409)
-      .json({ error: "Archived sessions cannot run new agent turns." });
+    return res.status(409).json({ error: "Archived sessions cannot run new agent turns." });
   }
 
   const staleQueued =
@@ -85,8 +68,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
   const modelId = session.model || env.MODEL;
   const model = await resolveModel(session.project.userId, modelId);
   const turn = withAgentTurn(session.id, "chat", async ({ controller, reply }) => {
-    const failTurn = (error: unknown) =>
-      failAgentTurn(session.id, error, controller.signal);
+    const failTurn = (error: unknown) => failAgentTurn(session.id, error, controller.signal);
     try {
       let modelHistory = await loadToolLog(session.id);
       // Save the prompt or questionnaire answer before connecting to the sandbox.
@@ -99,10 +81,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
               ? answerQuestionnaire(latest.content, modelHistory, prompt)
               : null;
           if (!latest || !answered)
-            throw new HttpError(
-              409,
-              "This questionnaire is no longer waiting for an answer.",
-            );
+            throw new HttpError(409, "This questionnaire is no longer waiting for an answer.");
           if (!answered.modelHistory) throw new HttpError(400, answered.error);
           latest.content = answered.content;
           modelHistory = answered.modelHistory;
@@ -123,8 +102,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       const connected = await connectSandboxTools(session.sandboxId, secrets);
       controller.signal.throwIfAborted();
       if (!connected) {
-        const error =
-          "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.";
+        const error = "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.";
         await prisma.projectSession.update({
           where: { id: session.id },
           data: { status: "failed", sandboxStatus: "error", lastError: error },
@@ -133,10 +111,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       }
       const { tools, projectInstructions, sandbox } = connected;
       if (!session.diffBaseCommit) {
-        const diffBaseCommit = await readWorkspaceHead(
-          sandbox,
-          WORKSPACE_PATH,
-        ).catch(() => null);
+        const diffBaseCommit = await readWorkspaceHead(sandbox, WORKSPACE_PATH).catch(() => null);
         if (diffBaseCommit) {
           await prisma.projectSession.updateMany({
             where: {
@@ -192,8 +167,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
             agentSettled.resolve();
           }
         },
-        onError: (error) =>
-          error instanceof Error ? error.message : "The agent run failed.",
+        onError: (error) => (error instanceof Error ? error.message : "The agent run failed."),
       });
       try {
         const response = createUIMessageStreamResponse({ stream });
@@ -210,22 +184,26 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
         return res.status(error.status).json({ error: error.message });
       const message = await failTurn(error);
       if (!res.headersSent) {
-        return res
-          .status(controller.signal.aborted ? 409 : 500)
-          .json({ error: message });
+        return res.status(controller.signal.aborted ? 409 : 500).json({ error: message });
       }
       if (!res.writableEnded) res.end();
     }
   });
   // Keep the turn alive for background persistence and scoped cleanup.
-  scheduleBackgroundTask(turn.then(() => undefined, () => undefined));
+  scheduleBackgroundTask(
+    turn.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
   const result = await turn;
   if (result !== "ran") {
     return res.status(409).json({
       code: "agent_busy",
-      error: result === "local-busy"
-        ? "An agent turn is already running, possibly in another tab. Stop it first."
-        : "An agent turn is already running in this session.",
+      error:
+        result === "local-busy"
+          ? "An agent turn is already running, possibly in another tab. Stop it first."
+          : "An agent turn is already running in this session.",
     });
   }
 });
@@ -233,8 +211,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
 router.post("/api/sessions/:id/stop", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
   const stopped =
-    stopAgentTurn(owner.id) ||
-    (owner.status === "running" && (await requestLiveStop(owner.id)));
+    stopAgentTurn(owner.id) || (owner.status === "running" && (await requestLiveStop(owner.id)));
   return res.json({ ok: true, stopped });
 });
 

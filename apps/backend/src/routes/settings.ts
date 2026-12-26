@@ -3,7 +3,13 @@ import { prisma } from "../db/prisma.ts";
 import { currentUser, HttpError, routeParam } from "../lib/lib.ts";
 import { env } from "../config.ts";
 import { githubRequest, githubTokenForUser } from "../lib/github.ts";
-import { accountPlan, MANAGED_MODEL, managedModelConfigured, managedModelId, SANDBOX_LIMITS } from "../lib/plans.ts";
+import {
+  accountPlan,
+  MANAGED_MODEL,
+  managedModelConfigured,
+  managedModelId,
+  SANDBOX_LIMITS,
+} from "../lib/plans.ts";
 import { billingStatus } from "../lib/billing.ts";
 import { refreshSandboxLeases } from "../agent/sandbox-quota.ts";
 import { killSandbox } from "../agent/sandbox.ts";
@@ -30,8 +36,10 @@ router.put("/api/settings", async (req, res) => {
       .json({ error: "Enter an OpenRouter model ID in provider/model format, or leave it blank." });
   }
   if (model === MANAGED_MODEL) {
-    if ((await accountPlan(user.id)) !== "pro") throw new HttpError(403, "The managed model requires Pro.");
-    if (!managedModelConfigured) throw new HttpError(503, "The managed Pro model is awaiting setup.");
+    if ((await accountPlan(user.id)) !== "pro")
+      throw new HttpError(403, "The managed model requires Pro.");
+    if (!managedModelConfigured)
+      throw new HttpError(503, "The managed Pro model is awaiting setup.");
   }
   await prisma.user.update({ where: { id: user.id }, data: { defaultModel: model } });
   return res.json({ defaultModel: model });
@@ -50,7 +58,10 @@ router.get("/api/settings/plan", async (req, res) => {
         sandboxId: true,
         session: {
           select: {
-            id: true, title: true, sandboxStatus: true, workspaceOperation: true,
+            id: true,
+            title: true,
+            sandboxStatus: true,
+            workspaceOperation: true,
             project: { select: { repo: true } },
           },
         },
@@ -70,9 +81,15 @@ router.get("/api/settings/plan", async (req, res) => {
     sandboxes: leases.map(({ id, sandboxId, session }) => ({
       id,
       session: session && { id: session.id, title: session.title, project: session.project },
-      state: session?.sandboxStatus === "error" || !session ? "cleanup" :
-        session.sandboxStatus === "ready" ? "running" : "starting",
-      canStop: session ? session.workspaceOperation !== "replacement-provisioning" : Boolean(sandboxId),
+      state:
+        session?.sandboxStatus === "error" || !session
+          ? "cleanup"
+          : session.sandboxStatus === "ready"
+            ? "running"
+            : "starting",
+      canStop: session
+        ? session.workspaceOperation !== "replacement-provisioning"
+        : Boolean(sandboxId),
     })),
   });
 });

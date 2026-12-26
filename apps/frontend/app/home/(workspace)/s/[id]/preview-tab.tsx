@@ -144,8 +144,8 @@ export default function PreviewTab({
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <p className="text-sm font-medium">No preview loaded</p>
           <p className="max-w-64 text-[13px] text-muted-foreground">
-            Start a dev server in the terminal, via the agent, or with Run dev, then open the
-            port above. The preview appears only once something actually serves that port.
+            Start a dev server in the terminal, via the agent, or with Run dev, then open the port
+            above. The preview appears only once something actually serves that port.
           </p>
         </div>
       )}

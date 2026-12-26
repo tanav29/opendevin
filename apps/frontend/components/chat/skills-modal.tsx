@@ -267,10 +267,7 @@ export function SkillsButton({
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted"
           >
-            <HugeiconsIcon
-              icon={SparklesIcon}
-              size={16}
-            />
+            <HugeiconsIcon icon={SparklesIcon} size={16} />
             <span className="flex-1">Skills</span>
             {selected.length > 0 && (
               <span className="rounded-full bg-blue-700 px-1.5 py-0.5 text-[10px] font-medium text-white">

@@ -5,10 +5,21 @@ import { listSessions } from "../db/session-pages.ts";
 import { readMessageList } from "../db/message-list.ts";
 import { env, WORKSPACE_PATH } from "../config.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
-import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox, stopSessionSandboxes } from "../agent/sandbox.ts";
+import {
+  cancelSandboxProvisioning,
+  checkSandboxAvailable,
+  killSandbox,
+  provisionSandbox,
+  stopSessionSandboxes,
+} from "../agent/sandbox.ts";
 import { createSessionWithSandbox } from "../agent/sandbox-quota.ts";
 import { activeTurns, stopAgentTurn } from "../agent/turn.ts";
-import { getLifecycle, WORKSPACE_LEASE_MS, workspaceLocked, workspaceOperations } from "../lib/lifecycle.ts";
+import {
+  getLifecycle,
+  WORKSPACE_LEASE_MS,
+  workspaceLocked,
+  workspaceOperations,
+} from "../lib/lifecycle.ts";
 import { readLiveReply, requestLiveStop } from "../lib/live-reply.ts";
 import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
 
@@ -16,7 +27,9 @@ const router = Router();
 const REPLACEMENT_SANDBOX_ARCHIVED_AT = new Date(0);
 
 // A database compare-and-swap also excludes requests handled by another process.
-async function lockWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>): Promise<() => Promise<void>> {
+async function lockWorkspace(
+  owner: Awaited<ReturnType<typeof ownedSession>>,
+): Promise<() => Promise<void>> {
   if (workspaceLocked(owner) || workspaceOperations.has(owner.id)) {
     throw new HttpError(409, "Wait for the current sandbox operation to finish.");
   }
@@ -70,7 +83,8 @@ async function stopSandboxForSession(
     if (!stopAgentTurn(owner.id) && owner.status === "running") {
       await requestLiveStop(owner.id).catch(() => undefined);
     }
-    if (action !== "delete" && owner.sandboxStatus === "ready") await snapshotWorkspaceDiff(owner.id);
+    if (action !== "delete" && owner.sandboxStatus === "ready")
+      await snapshotWorkspaceDiff(owner.id);
     await stopSessionSandboxes(owner.id, sandboxId);
     if (action === "delete") {
       await prisma.projectSession.delete({ where: { id: owner.id } });
@@ -94,17 +108,24 @@ async function stopSandboxForSession(
 router.get("/api/sessions", async (req, res) => {
   const session = await currentUser(req);
   const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 200) : "";
-  return res.json(await listSessions({
-    project: { userId: session.user.id, repo: { not: "main-bot" } },
-    archivedAt: req.query.archived === "true" ? { gt: REPLACEMENT_SANDBOX_ARCHIVED_AT } : null,
-    ...(search ? {
-      OR: [
-        { title: { contains: search, mode: "insensitive" } },
-        { project: { repo: { contains: search, mode: "insensitive" } } },
-        { branch: { contains: search, mode: "insensitive" } },
-      ],
-    } : {}),
-  }, req.query.before));
+  return res.json(
+    await listSessions(
+      {
+        project: { userId: session.user.id, repo: { not: "main-bot" } },
+        archivedAt: req.query.archived === "true" ? { gt: REPLACEMENT_SANDBOX_ARCHIVED_AT } : null,
+        ...(search
+          ? {
+              OR: [
+                { title: { contains: search, mode: "insensitive" } },
+                { project: { repo: { contains: search, mode: "insensitive" } } },
+                { branch: { contains: search, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      req.query.before,
+    ),
+  );
 });
 
 router.post("/api/sessions/:id/archive", async (req, res) => {
@@ -145,15 +166,26 @@ router.get("/api/sessions/:id", async (req, res) => {
 });
 
 async function readSessionStatus(id: string, userId: string) {
-  const query = () => prisma.projectSession.findFirst({
-    where: { id, project: { userId } },
-    select: {
-      id: true, sandboxId: true, sandboxStatus: true, status: true, updatedAt: true,
-      branch: true, createdAt: true, model: true, plan: true, usage: true, lastError: true,
-      hasAssistant: true, messageVersion: true,
-      project: { select: { repo: true, devCommand: true, devPort: true } },
-    },
-  });
+  const query = () =>
+    prisma.projectSession.findFirst({
+      where: { id, project: { userId } },
+      select: {
+        id: true,
+        sandboxId: true,
+        sandboxStatus: true,
+        status: true,
+        updatedAt: true,
+        branch: true,
+        createdAt: true,
+        model: true,
+        plan: true,
+        usage: true,
+        lastError: true,
+        hasAssistant: true,
+        messageVersion: true,
+        project: { select: { repo: true, devCommand: true, devPort: true } },
+      },
+    });
   let owner = await query();
   if (!owner) throw new HttpError(404, "Session not found");
   const sandboxId = owner.sandboxId;
@@ -304,7 +336,8 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   if (req.body?.confirmReplace !== true) {
     return res.status(409).json({
       code: "sandbox_reconnect_dirty",
-      error: "A fresh sandbox will start from a clean checkout. Review or download any saved diff before replacing the sandbox.",
+      error:
+        "A fresh sandbox will start from a clean checkout. Review or download any saved diff before replacing the sandbox.",
       patch: owner.lastDiff?.trim() ? { available: true, capturedAt: owner.lastDiffAt } : null,
     });
   }
@@ -314,8 +347,10 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
     (owner.status === "queued" &&
       owner.sandboxStatus === "ready" &&
       Date.now() - owner.updatedAt.getTime() > 30_000);
-  if ((!interrupted && !["idle", "stopped", "failed", "interrupted"].includes(owner.status)) ||
-      !["ready", "error"].includes(owner.sandboxStatus)) {
+  if (
+    (!interrupted && !["idle", "stopped", "failed", "interrupted"].includes(owner.status)) ||
+    !["ready", "error"].includes(owner.sandboxStatus)
+  ) {
     throw new HttpError(409, "Wait for the session to be idle before replacing its sandbox.");
   }
   const unlock = await lockWorkspace(owner);
@@ -359,7 +394,9 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   } finally {
     try {
       if (candidateId) {
-        await stopSessionSandboxes(candidateId, "").catch((error) => console.error("Replacement cleanup failed", error));
+        await stopSessionSandboxes(candidateId, "").catch((error) =>
+          console.error("Replacement cleanup failed", error),
+        );
         await prisma.projectSession.deleteMany({ where: { id: candidateId } });
       }
     } finally {

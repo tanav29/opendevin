@@ -224,12 +224,7 @@
   .chat-scroll {
     scrollbar-gutter: stable;
     scrollbar-width: thin;
-    scrollbar-color: color-mix(
-        in oklab,
-        var(--muted-foreground) 28%,
-        transparent
-      )
-      transparent;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 28%, transparent) transparent;
   }
 
   .chat-scroll::-webkit-scrollbar {

@@ -98,10 +98,14 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
   const sessionsQuery = useInfiniteQuery({
     queryKey: ["project-sessions", projectId],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => api<Page<ProjectSession>>(pageUrl(`/api/projects/${projectId}/sessions`, pageParam), { signal }),
+    queryFn: ({ pageParam, signal }) =>
+      api<Page<ProjectSession>>(pageUrl(`/api/projects/${projectId}/sessions`, pageParam), {
+        signal,
+      }),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: Boolean(projectId),
-    refetchInterval: (query) => query.state.data?.pages[0]?.items.some(isProvisioning) ? 3000 : false,
+    refetchInterval: (query) =>
+      query.state.data?.pages[0]?.items.some(isProvisioning) ? 3000 : false,
     retry: false,
   });
 
@@ -460,10 +464,17 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
                   ))}
                   {sessionsQuery.hasNextPage && (
                     <div className="p-2 text-center">
-                      <Button variant="ghost" size="sm" disabled={sessionsQuery.isFetching}
-                        onClick={() => void sessionsQuery.fetchNextPage()}>
-                        {sessionsQuery.isFetchingNextPage ? "Loading sessions?" :
-                          sessionsQuery.isFetchNextPageError ? "Retry loading sessions" : "Load older sessions"}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={sessionsQuery.isFetching}
+                        onClick={() => void sessionsQuery.fetchNextPage()}
+                      >
+                        {sessionsQuery.isFetchingNextPage
+                          ? "Loading sessions?"
+                          : sessionsQuery.isFetchNextPageError
+                            ? "Retry loading sessions"
+                            : "Load older sessions"}
                       </Button>
                     </div>
                   )}

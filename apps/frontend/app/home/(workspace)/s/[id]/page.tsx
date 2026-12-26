@@ -140,31 +140,36 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const messageEndpoint = `/api/sessions/${sessionId}/messages`;
 
-  const refreshTranscript = useCallback(async (signal?: AbortSignal) => {
-    const page = await api<MessagePage>(messageEndpoint, { signal });
-    if (signal?.aborted) return;
-    setTranscript((current) => {
-      if (!current) return page;
-      if (current.version >= page.version) return current;
-      const incoming = new Set(page.items.map((message) => message.id));
-      const overlap = current.items.findIndex((message) => incoming.has(message.id));
-      if (overlap < 0) return page;
-      return {
-        ...page,
-        nextCursor: current.nextCursor,
-        items: [...current.items.slice(0, overlap), ...page.items],
-      };
-    });
-  }, [messageEndpoint]);
+  const refreshTranscript = useCallback(
+    async (signal?: AbortSignal) => {
+      const page = await api<MessagePage>(messageEndpoint, { signal });
+      if (signal?.aborted) return;
+      setTranscript((current) => {
+        if (!current) return page;
+        if (current.version >= page.version) return current;
+        const incoming = new Set(page.items.map((message) => message.id));
+        const overlap = current.items.findIndex((message) => incoming.has(message.id));
+        if (overlap < 0) return page;
+        return {
+          ...page,
+          nextCursor: current.nextCursor,
+          items: [...current.items.slice(0, overlap), ...page.items],
+        };
+      });
+    },
+    [messageEndpoint],
+  );
 
   async function loadOlderMessages() {
     if (!olderCursor || loadingOlder) return;
     setLoadingOlder(true);
     try {
       const older = await api<MessagePage>(pageUrl(messageEndpoint, olderCursor));
-      setTranscript((current) => current?.nextCursor === olderCursor
-        ? { ...current, items: [...older.items, ...current.items], nextCursor: older.nextCursor }
-        : current);
+      setTranscript((current) =>
+        current?.nextCursor === olderCursor
+          ? { ...current, items: [...older.items, ...current.items], nextCursor: older.nextCursor }
+          : current,
+      );
     } catch (error) {
       toast.error(asApiError(error).message);
     } finally {
@@ -221,41 +226,44 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [prefs, setPrefs] = usePanelPrefs();
 
-  const refresh = useCallback(async (
-    { includeMessages = true, showLoading = false, signal }: {
+  const refresh = useCallback(
+    async ({
+      includeMessages = true,
+      showLoading = false,
+      signal,
+    }: {
       includeMessages?: boolean;
       showLoading?: boolean;
       signal?: AbortSignal;
-    } = {},
-  ) => {
-    const id = sessionId;
-    if (showLoading) setLoading(true);
-    try {
-      const statusRequest = api<SessionStatus>(`/api/sessions/${id}/status`, { signal });
-      const [detailResult, statusResult, messagesResult] = await Promise.allSettled([
-        api<SessionDetail>(`/api/sessions/${id}`, { signal }),
-        statusRequest,
-        includeMessages
-          ? refreshTranscript(signal)
-          : Promise.resolve(),
-      ]);
+    } = {}) => {
+      const id = sessionId;
+      if (showLoading) setLoading(true);
+      try {
+        const statusRequest = api<SessionStatus>(`/api/sessions/${id}/status`, { signal });
+        const [detailResult, statusResult, messagesResult] = await Promise.allSettled([
+          api<SessionDetail>(`/api/sessions/${id}`, { signal }),
+          statusRequest,
+          includeMessages ? refreshTranscript(signal) : Promise.resolve(),
+        ]);
 
-      if (signal?.aborted) return;
-      if (detailResult.status === "fulfilled") setDetail(detailResult.value);
-      if (statusResult.status === "fulfilled") setStatus(statusResult.value);
+        if (signal?.aborted) return;
+        if (detailResult.status === "fulfilled") setDetail(detailResult.value);
+        if (statusResult.status === "fulfilled") setStatus(statusResult.value);
 
-      const failure = [detailResult, statusResult, messagesResult].find(
-        (result) => result.status === "rejected",
-      );
-      if (failure && failure.status === "rejected") {
-        setLoadError(asApiError(failure.reason));
-      } else {
-        setLoadError(null);
+        const failure = [detailResult, statusResult, messagesResult].find(
+          (result) => result.status === "rejected",
+        );
+        if (failure && failure.status === "rejected") {
+          setLoadError(asApiError(failure.reason));
+        } else {
+          setLoadError(null);
+        }
+      } finally {
+        if (showLoading && !signal?.aborted) setLoading(false);
       }
-    } finally {
-      if (showLoading && !signal?.aborted) setLoading(false);
-    }
-  }, [sessionId, refreshTranscript]);
+    },
+    [sessionId, refreshTranscript],
+  );
 
   useEffect(() => {
     try {
@@ -280,8 +288,10 @@ function SessionView({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     const statusUrl = `/api/sessions/${sessionId}/status`;
-    const stream = typeof EventSource === "undefined" ? null
-      : new EventSource(`${API}/api/sessions/${sessionId}/events`, { withCredentials: true });
+    const stream =
+      typeof EventSource === "undefined"
+        ? null
+        : new EventSource(`${API}/api/sessions/${sessionId}/events`, { withCredentials: true });
     let timer: ReturnType<typeof setInterval> | undefined;
     let refreshing = false;
     let streamVersion = 0;
@@ -328,7 +338,12 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const messageVersion = status?.messageVersion;
   const loadedVersion = transcript?.version;
   useEffect(() => {
-    if (loadedVersion === undefined || messageVersion === undefined || loadedVersion >= messageVersion) return;
+    if (
+      loadedVersion === undefined ||
+      messageVersion === undefined ||
+      loadedVersion >= messageVersion
+    )
+      return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     function sync() {
@@ -521,9 +536,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const latestMessage = messages.at(-1);
   const cachedReply = status?.liveReply;
   const savedMessageIds = new Set(messages.map((message) => message.id));
-  const visibleLiveMessages = liveMessages.filter(
-    (message) => !savedMessageIds.has(message.id),
-  );
+  const visibleLiveMessages = liveMessages.filter((message) => !savedMessageIds.has(message.id));
   if (!sending && cachedReply?.content && !savedMessageIds.has(cachedReply.id)) {
     visibleLiveMessages.push({
       id: cachedReply.id,
@@ -583,7 +596,9 @@ function SessionView({ sessionId }: { sessionId: string }) {
             variant="ghost"
             size="icon-sm"
             aria-label="Back to project"
-            onClick={() => (window.location.href = detail ? `/home/p/${detail.projectId}` : "/home")}
+            onClick={() =>
+              (window.location.href = detail ? `/home/p/${detail.projectId}` : "/home")
+            }
           >
             <IconArrowLeft />
           </Button>
@@ -624,8 +639,14 @@ function SessionView({ sessionId }: { sessionId: string }) {
         >
           <Conversation className="flex-1">
             {olderCursor && (
-              <Button className="self-center" type="button" size="sm" variant="ghost"
-                disabled={loadingOlder} onClick={() => void loadOlderMessages()}>
+              <Button
+                className="self-center"
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={loadingOlder}
+                onClick={() => void loadOlderMessages()}
+              >
                 {loadingOlder ? "Loading messages?" : "Load older messages"}
               </Button>
             )}

@@ -13,13 +13,23 @@ export async function listSessions(where: Prisma.ProjectSessionWhereInput, befor
     const updatedAt = new Date(time);
     if (!id || extra !== undefined || !Number.isFinite(updatedAt.getTime()))
       throw new HttpError(400, "Invalid session cursor.");
-    where = { AND: [where, { OR: [{ updatedAt: { lt: updatedAt } }, { updatedAt, id: { lt: id } }] }] };
+    where = {
+      AND: [where, { OR: [{ updatedAt: { lt: updatedAt } }, { updatedAt, id: { lt: id } }] }],
+    };
   }
   const items = await prisma.projectSession.findMany({
     where,
     select: {
-      id: true, title: true, status: true, sandboxStatus: true, branch: true,
-      updatedAt: true, createdAt: true, projectId: true, model: true, archivedAt: true,
+      id: true,
+      title: true,
+      status: true,
+      sandboxStatus: true,
+      branch: true,
+      updatedAt: true,
+      createdAt: true,
+      projectId: true,
+      model: true,
+      archivedAt: true,
       project: { select: { id: true, repo: true } },
     },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],

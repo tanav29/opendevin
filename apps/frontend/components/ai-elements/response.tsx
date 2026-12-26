@@ -54,7 +54,13 @@ export function Response({ children }: { children: string }) {
         components={{
           input({ type, checked, disabled }) {
             if (type !== "checkbox") return null;
-            return <Checkbox checked={checked} disabled={disabled} aria-label={checked ? "Completed task" : "Incomplete task"} />;
+            return (
+              <Checkbox
+                checked={checked}
+                disabled={disabled}
+                aria-label={checked ? "Completed task" : "Incomplete task"}
+              />
+            );
           },
           pre({ children }) {
             const child = Children.toArray(children)[0];

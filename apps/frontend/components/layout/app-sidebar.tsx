@@ -3,12 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import {
-  IconChevronDown,
-  IconLogin,
-  IconPlus,
-  IconSettings,
-} from "@tabler/icons-react";
+import { IconChevronDown, IconLogin, IconPlus, IconSettings } from "@tabler/icons-react";
 import { Code2 } from "lucide-react";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -65,7 +60,6 @@ export function AppSidebar() {
         {signedIn && (
           <>
             <div className="flex group-data-[collapsible=icon]:hidden">
-
               <SidebarInput
                 aria-label="Search sessions"
                 placeholder="Search sessions…"
@@ -73,22 +67,22 @@ export function AppSidebar() {
                 onChange={(event) => setQuery(event.target.value)}
               />
 
-                <Button
-                  aria-label="New session"
-                    size="icon"
-                  render={<Link href="/home" onNavigate={closeMobileSidebar} />}
-                >
-                  <IconPlus aria-hidden="true" />
-                </Button>
-                <Button
-                  aria-label="Settings"
-                  aria-current={pathname === "/home/settings" ? "page" : undefined}
-                  className="aria-[current=page]:bg-sidebar-accent"
-                  size="icon"
-                  render={<Link href="/home/settings" onNavigate={closeMobileSidebar} />}
-                >
-                  <IconSettings aria-hidden="true" />
-                </Button>
+              <Button
+                aria-label="New session"
+                size="icon"
+                render={<Link href="/home" onNavigate={closeMobileSidebar} />}
+              >
+                <IconPlus aria-hidden="true" />
+              </Button>
+              <Button
+                aria-label="Settings"
+                aria-current={pathname === "/home/settings" ? "page" : undefined}
+                className="aria-[current=page]:bg-sidebar-accent"
+                size="icon"
+                render={<Link href="/home/settings" onNavigate={closeMobileSidebar} />}
+              >
+                <IconSettings aria-hidden="true" />
+              </Button>
             </div>
           </>
         )}
@@ -110,13 +104,9 @@ export function AppSidebar() {
 
       {signedIn && (
         <>
-<div className="h-full p-2 overflow-scroll scrollbar-none">
-          <SidebarSessions
-                search={search}
-                pathname={pathname}
-                onNavigate={closeMobileSidebar}
-              />
-</div>
+          <div className="h-full p-2 overflow-scroll scrollbar-none">
+            <SidebarSessions search={search} pathname={pathname} onNavigate={closeMobileSidebar} />
+          </div>
           <SidebarFooter className="shrink-0 border-t border-sidebar-border px-2 group-data-[collapsible=icon]:hidden">
             <Collapsible>
               <CollapsibleTrigger className="flex w-full items-center gap-2  text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-sidebar-foreground p-1">

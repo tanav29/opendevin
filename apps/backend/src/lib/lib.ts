@@ -39,14 +39,8 @@ export async function ownedSession(req: Request, id: string) {
     include: { project: true },
   });
   if (!owner) throw new HttpError(404, "Session not found");
-  if (
-    req.method !== "GET" &&
-    (workspaceLocked(owner) || workspaceOperations.has(owner.id))
-  ) {
-    throw new HttpError(
-      409,
-      "The sandbox is being replaced. Wait for it to finish.",
-    );
+  if (req.method !== "GET" && (workspaceLocked(owner) || workspaceOperations.has(owner.id))) {
+    throw new HttpError(409, "The sandbox is being replaced. Wait for it to finish.");
   }
   return owner;
 }
@@ -60,10 +54,7 @@ export async function ownedProject(req: Request, projectId: string) {
   return { project, user: session.user };
 }
 
-export function sandboxNotReadyReason(
-  sandboxStatus: string,
-  lastError: string | null,
-): string {
+export function sandboxNotReadyReason(sandboxStatus: string, lastError: string | null): string {
   return sandboxStatus === "error" && lastError
     ? `sandbox failed (${lastError}). Reconnect the sandbox and retry.`
     : "sandbox is still provisioning. Retry once it is ready.";
@@ -81,8 +72,7 @@ export function errorMiddleware(
     return;
   }
   const code = (err as { status?: number } | null)?.status;
-  const status =
-    code && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
+  const status = code && Number.isInteger(code) && code >= 400 && code <= 599 ? code : 500;
   if (status >= 500) console.error("Unhandled route error", err);
   res.status(status).json({
     error:

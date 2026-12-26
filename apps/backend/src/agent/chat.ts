@@ -1,15 +1,7 @@
 import { type ModelMessage, type TextStreamPart, type ToolSet } from "ai";
-import {
-  chatMessage,
-  updateMessageList,
-} from "../db/message-list.ts";
+import { chatMessage, updateMessageList } from "../db/message-list.ts";
 import { prisma } from "../db/prisma.ts";
-import {
-  loadToolLog,
-  sanitizeToolHistory,
-  streamAgent,
-  trimToolLog,
-} from "./agent.ts";
+import { loadToolLog, sanitizeToolHistory, streamAgent, trimToolLog } from "./agent.ts";
 import { resolveModel } from "../lib/models.ts";
 import { env, LIMITS } from "../config.ts";
 import {
@@ -41,8 +33,7 @@ function recordCommandActivity(
     const turn = activeTurns.get(sessionId);
     if (turn?.controller !== controller) return;
     turn.commands.set(activity.id, activity);
-    if (turn.commands.size > 8)
-      turn.commands.delete(turn.commands.keys().next().value!);
+    if (turn.commands.size > 8) turn.commands.delete(turn.commands.keys().next().value!);
   };
 }
 
@@ -61,10 +52,7 @@ function escapeMarkerAttribute(value: string): string {
 }
 
 function toolArgument(name: string, input: unknown, secrets: string[]): string {
-  const record =
-    input && typeof input === "object"
-      ? (input as Record<string, unknown>)
-      : {};
+  const record = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
   const preferredKey: Record<string, string> = {
     list_files: "path",
     read_file: "path",
@@ -76,25 +64,15 @@ function toolArgument(name: string, input: unknown, secrets: string[]): string {
   };
   const batchPaths = Array.isArray(record.files)
     ? record.files.flatMap((file: unknown) =>
-        file &&
-        typeof file === "object" &&
-        "path" in file &&
-        typeof file.path === "string"
+        file && typeof file === "object" && "path" in file && typeof file.path === "string"
           ? [file.path]
           : [],
       )
     : [];
-  const preferred =
-    name === "read_files" ? batchPaths.join(", ") : record[preferredKey[name]];
-  const fallback = Object.values(record).find(
-    (value) => typeof value === "string",
-  );
+  const preferred = name === "read_files" ? batchPaths.join(", ") : record[preferredKey[name]];
+  const fallback = Object.values(record).find((value) => typeof value === "string");
   const value =
-    typeof preferred === "string"
-      ? preferred
-      : typeof fallback === "string"
-        ? fallback
-        : "";
+    typeof preferred === "string" ? preferred : typeof fallback === "string" ? fallback : "";
   const compact = redactToolOutput(value, secrets).replace(/\s+/g, " ").trim();
   return compact.length > 180 ? `${compact.slice(0, 177)}…` : compact;
 }
@@ -113,14 +91,8 @@ function toolDetailsMarker(details: { failed: boolean; output: string }) {
   return `\n${details.failed ? '<div data-tool-status="failed"></div>\n' : ""}<div data-tool-output='${payload}'></div>\n\n</details>\n\n`;
 }
 
-function toolDetails(
-  name: string,
-  partType: string,
-  output: unknown,
-  secrets: string[],
-) {
-  if (partType === "tool-error")
-    return { failed: true, output: "Tool invocation failed." };
+function toolDetails(name: string, partType: string, output: unknown, secrets: string[]) {
+  if (partType === "tool-error") return { failed: true, output: "Tool invocation failed." };
   const raw =
     typeof output === "string"
       ? output
@@ -133,16 +105,13 @@ function toolDetails(
     Number(raw.match(/^exit=(-?\d+)/)?.[1]) !== 0;
   return {
     failed,
-    output:
-      truncateOutput(redactToolOutput(raw, secrets), LIMITS.toolStdoutChars) ||
-      "No output.",
+    output: truncateOutput(redactToolOutput(raw, secrets), LIMITS.toolStdoutChars) || "No output.",
   };
 }
 
 function suggestionsMarker(output: unknown, secrets: string[] = []): string {
   try {
-    const value: unknown =
-      typeof output === "string" ? JSON.parse(output) : output;
+    const value: unknown = typeof output === "string" ? JSON.parse(output) : output;
     if (
       !value ||
       typeof value !== "object" ||
@@ -210,10 +179,7 @@ async function drainAgentStream(
         // Keep each saved result beside its call even when tools finish out of order.
         calls.set(p.toolCallId, { index: text.length, activity });
         text.push(activityMarker(name, activity.argument));
-        sink(
-          activityMarker(name, activity.argument, activity.id) +
-            "</details>\n\n",
-        );
+        sink(activityMarker(name, activity.argument, activity.id) + "</details>\n\n");
         onTool(activity);
         continue;
       }
@@ -323,8 +289,7 @@ function turnExtras(planJson: string | null, usage: AgentUsage | undefined) {
   if (planJson) {
     try {
       const parsed = JSON.parse(planJson) as unknown;
-      if (Array.isArray(parsed))
-        data.plan = JSON.stringify(parsed).slice(0, 5000);
+      if (Array.isArray(parsed)) data.plan = JSON.stringify(parsed).slice(0, 5000);
     } catch {
       // Ignore malformed plan JSON.
     }
@@ -333,9 +298,7 @@ function turnExtras(planJson: string | null, usage: AgentUsage | undefined) {
     data.usage = JSON.stringify({
       inputTokens: usage.inputTokens ?? 0,
       outputTokens: usage.outputTokens ?? 0,
-      totalTokens:
-        usage.totalTokens ??
-        (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+      totalTokens: usage.totalTokens ?? (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
       at: new Date().toISOString(),
     }).slice(0, 500);
   }
@@ -380,15 +343,10 @@ export async function runAgentTurn(
   );
 
   if (!turn.visibleText.trim())
-    throw new Error(
-      "The agent finished without an assistant response. Retry the task.",
-    );
+    throw new Error("The agent finished without an assistant response. Retry the task.");
   const content = turn.text.slice(0, LIMITS.replyChars);
   const toolLog = JSON.stringify(
-    sanitizeToolHistory(
-      trimToolLog([...opts.modelHistory, ...turn.messages]),
-      secrets,
-    ),
+    sanitizeToolHistory(trimToolLog([...opts.modelHistory, ...turn.messages]), secrets),
   );
   await snapshotWorkspaceDiff(sessionId);
   controller.signal.throwIfAborted();
@@ -441,8 +399,7 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
           data: {
             status: "failed",
             sandboxStatus: "error",
-            lastError:
-              "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.",
+            lastError: "Workspace sandbox is unavailable. Reconnect the sandbox, then retry.",
           },
         });
         return;
@@ -478,8 +435,7 @@ export async function failAgentTurn(
   error: unknown,
   signal?: AbortSignal,
 ): Promise<string> {
-  const stopped =
-    signal?.aborted || (error instanceof Error && error.name === "AbortError");
+  const stopped = signal?.aborted || (error instanceof Error && error.name === "AbortError");
   if (!stopped) console.error("Agent turn failed", error);
   const message = stopped
     ? "The agent run was stopped."

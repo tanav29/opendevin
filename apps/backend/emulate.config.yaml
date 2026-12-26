@@ -25,7 +25,11 @@ ai:
               - { title: Collect tool results, status: pending }
         - type: tool_call
           name: writeFile
-          arguments: { path: .opendevin-emulate/report.md, content: "# Emulate report\n\nSample report for download.\n" }
+          arguments:
+            {
+              path: .opendevin-emulate/report.md,
+              content: "# Emulate report\n\nSample report for download.\n",
+            }
         - type: tool_call
           name: writeFile
           arguments: { path: .opendevin-emulate/notes.txt, content: "Sample notes.\n" }
@@ -36,7 +40,10 @@ ai:
     - id: chat-inspect
       match: { stream: true, tool: readFile }
       reply:
-        - { type: text, text: "The fixtures are written. Iâ€™ll exercise file reads, editing, search, downloads, and the web tools." }
+        - {
+            type: text,
+            text: "The fixtures are written. Iâ€™ll exercise file reads, editing, search, downloads, and the web tools.",
+          }
         - type: tool_call
           name: runCommand
           arguments:
@@ -56,7 +63,12 @@ ai:
           arguments: { path: .opendevin-emulate/missing.txt }
         - type: tool_call
           name: editFile
-          arguments: { path: .opendevin-emulate/status.txt, old_string: "Status: draft", new_string: "Status: reviewed" }
+          arguments:
+            {
+              path: .opendevin-emulate/status.txt,
+              old_string: "Status: draft",
+              new_string: "Status: reviewed",
+            }
         - type: tool_call
           name: grep
           arguments: { dir: .opendevin-emulate, glob: "*.md", pattern: Sample }
@@ -71,7 +83,11 @@ ai:
       match: { stream: true, tool: runCommand }
       reply:
         - { type: text, text: "Preparing the sample workspace." }
-        - { type: tool_call, name: runCommand, arguments: { command: "mkdir -p .opendevin-emulate" } }
+        - {
+            type: tool_call,
+            name: runCommand,
+            arguments: { command: "mkdir -p .opendevin-emulate" },
+          }
 
     - id: chat-question
       match: { stream: true, textContains: "emulate:question", tool: ask_user, hasToolResult: true }
@@ -118,7 +134,10 @@ ai:
       match: { stream: true, hasToolResult: true }
       variants:
         - reply:
-            - { type: text, text: "## Workspace walkthrough\n\nHereâ€™s a sample summary from Emulate.\n\n" }
+            - {
+                type: text,
+                text: "## Workspace walkthrough\n\nHereâ€™s a sample summary from Emulate.\n\n",
+              }
             - &report
               type: text
               text: |-
@@ -144,5 +163,8 @@ ai:
 
                 </div>
         - reply:
-            - { type: text, text: "## Fixture review\n\nEmulate has a different sample summary for this run.\n\n" }
+            - {
+                type: text,
+                text: "## Fixture review\n\nEmulate has a different sample summary for this run.\n\n",
+              }
             - *report

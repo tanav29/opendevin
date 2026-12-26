@@ -82,7 +82,8 @@ export default function Home() {
   const sessionsQuery = useInfiniteQuery({
     queryKey: ["sessions"],
     initialPageParam: null as string | null,
-    queryFn: ({ pageParam, signal }) => api<Page<Session>>(pageUrl("/api/sessions", pageParam), { signal }),
+    queryFn: ({ pageParam, signal }) =>
+      api<Page<Session>>(pageUrl("/api/sessions", pageParam), { signal }),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: auth.status === "signed-in",
     retry: false,

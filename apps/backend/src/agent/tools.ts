@@ -73,9 +73,7 @@ export function truncateOutput(text: string, maxChars: number): string {
 // Redact common credential forms and known project secrets before output is stored or sent.
 export function redactToolOutput(text: string, secrets: string[] = []): string {
   let safe = text;
-  for (const secret of secrets
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)) {
+  for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) {
     safe = safe.split(secret).join("[redacted]");
   }
   return safe
@@ -98,11 +96,9 @@ export function redactToolOutput(text: string, secrets: string[] = []): string {
 export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
   const cwd = WORKSPACE_PATH;
   const workspace = {
-    run: (command: string, timeoutMs?: number) =>
-      runSandbox(sandbox, command, cwd, timeoutMs),
+    run: (command: string, timeoutMs?: number) => runSandbox(sandbox, command, cwd, timeoutMs),
     read: (path: string) => sandbox.files.read(`${cwd}/${path}`),
-    write: (path: string, content: string) =>
-      sandbox.files.write(`${cwd}/${path}`, content),
+    write: (path: string, content: string) => sandbox.files.write(`${cwd}/${path}`, content),
   };
 
   return {
@@ -110,8 +106,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
       description:
         "Ask one questionnaire of blocking clarifications. Items can have single or multiple choices, a freeform input, or both. Use stable choice values and unique question names. The result contains answers keyed by name, each an array of choice values or typed text. An empty array means skipped. Make reasonable assumptions for routine choices.",
       inputSchema: questionnaireSchema,
-      execute: async () =>
-        "Questionnaire shown. Waiting for the user to submit an answer.",
+      execute: async () => "Questionnaire shown. Waiting for the user to submit an answer.",
     }),
     shareFile: tool({
       description:
@@ -126,8 +121,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         try {
           const full = `${cwd}/${rel}`;
           const info = await sandbox.files.getInfo(full);
-          if (info.type === "dir")
-            return "Cannot share a directory; share a file instead.";
+          if (info.type === "dir") return "Cannot share a directory; share a file instead.";
           const url = await sandbox.downloadUrl(full, {
             useSignatureExpiration: SHARED_FILE_URL_TTL_SECONDS,
           });
@@ -158,9 +152,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         const rel = sanitizeRel(path);
         if (rel === null) return "Invalid path.";
         const target = shellQuote(rel || ".");
-        const { exitCode, stdout, stderr } = await workspace.run(
-          `ls -- ${target}`,
-        );
+        const { exitCode, stdout, stderr } = await workspace.run(`ls -- ${target}`);
         const output = redactToolOutput(
           stripVTControlCharacters(exitCode === 0 ? stdout : stderr),
           secrets,
@@ -173,35 +165,18 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
     runCommand: tool({
       description: "Run a shell command",
       inputSchema: z.object({
-        command: z
-          .string()
-          .describe("Shell command, e.g. 'ls -la && cat package.json'"),
+        command: z.string().describe("Shell command, e.g. 'ls -la && cat package.json'"),
         timeoutMs: z.number().int().min(1000).max(300_000).default(60_000),
-        max_output_chars: z
-          .number()
-          .int()
-          .min(500)
-          .max(LIMITS.toolStdoutChars)
-          .default(6000),
+        max_output_chars: z.number().int().min(500).max(LIMITS.toolStdoutChars).default(6000),
       }),
       execute: async ({ command, timeoutMs, max_output_chars }) => {
         const result = await workspace.run(command, timeoutMs);
-        const stdout = redactToolOutput(
-          stripVTControlCharacters(result.stdout),
-          secrets,
-        );
-        const stderr = redactToolOutput(
-          stripVTControlCharacters(result.stderr),
-          secrets,
-        );
+        const stdout = redactToolOutput(stripVTControlCharacters(result.stdout), secrets);
+        const stderr = redactToolOutput(stripVTControlCharacters(result.stderr), secrets);
         return (
           `exit=${result.exitCode}` +
-          (stdout
-            ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}`
-            : "") +
-          (stderr
-            ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}`
-            : "")
+          (stdout ? `\nstdout:\n${truncateOutput(stdout, max_output_chars)}` : "") +
+          (stderr ? `\nstderr:\n${truncateOutput(stderr, LIMITS.toolStderrChars)}` : "")
         );
       },
     }),
@@ -231,10 +206,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         "Write or overwrite a text file in the workspace. Path is relative to workspace root.",
       inputSchema: z.object({
         path: z.string().describe("Relative file path"),
-        content: z
-          .string()
-          .max(LIMITS.fileWriteChars)
-          .describe("Full new file content"),
+        content: z.string().max(LIMITS.fileWriteChars).describe("Full new file content"),
       }),
       execute: async ({ path, content }) => {
         const rel = sanitizeRel(path);
@@ -249,15 +221,8 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         "Patch a text file with an exact string replacement. Prefer over write_file for small changes. old_string must appear exactly once.",
       inputSchema: z.object({
         path: z.string().describe("Relative file path"),
-        old_string: z
-          .string()
-          .min(1)
-          .max(50_000)
-          .describe("Exact text to replace"),
-        new_string: z
-          .string()
-          .max(LIMITS.fileWriteChars)
-          .describe("Replacement text"),
+        old_string: z.string().min(1).max(50_000).describe("Exact text to replace"),
+        new_string: z.string().max(LIMITS.fileWriteChars).describe("Replacement text"),
       }),
       execute: async ({ path, old_string, new_string }) => {
         const rel = sanitizeRel(path);
@@ -268,10 +233,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
         if (first === -1) return "old_string not found in file.";
         if (text.indexOf(old_string, first + 1) !== -1)
           return "old_string matches multiple locations: include more context to make it unique.";
-        const next =
-          text.slice(0, first) +
-          new_string +
-          text.slice(first + old_string.length);
+        const next = text.slice(0, first) + new_string + text.slice(first + old_string.length);
         await workspace.write(rel, next);
         return `Patched ${rel} (${old_string.length} -> ${new_string.length} chars)`;
       },
@@ -281,12 +243,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
       inputSchema: z.object({
         pattern: z.string().min(1).max(300).describe("Regex, e.g. 'useState'"),
         dir: z.string().default(".").describe("Relative dir to search"),
-        glob: z
-          .string()
-          .min(1)
-          .max(200)
-          .optional()
-          .describe("Filename glob, e.g. '*.tsx'"),
+        glob: z.string().min(1).max(200).optional().describe("Filename glob, e.g. '*.tsx'"),
         mode: z.enum(["content", "files"]).default("content"),
         limit: z.number().int().min(1).max(200).default(50),
       }),
@@ -300,8 +257,7 @@ export function sandboxTools(sandbox: Sandbox, secrets: string[] = []) {
           `rg ${flags}${filter} -e ${shellQuote(pattern)} -- ${target}`,
         );
         if (exitCode === 1) return "No matches.";
-        if (exitCode !== 0)
-          return truncateOutput(stderr, LIMITS.toolStderrChars);
+        if (exitCode !== 0) return truncateOutput(stderr, LIMITS.toolStderrChars);
         return truncateOutput(
           stdout.trimEnd().split("\n").slice(0, limit).join("\n"),
           LIMITS.toolStdoutChars,

@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useId } from "react";
-import { useInfiniteQuery, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import {
   SidebarMenu,

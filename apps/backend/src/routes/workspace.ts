@@ -18,7 +18,13 @@ import {
   routeParam,
   scheduleBackgroundTask,
 } from "../lib/lib.ts";
-import { parseGitHubRepo, projectEnvVars, sanitizeBranch, sanitizeRel, shellQuote } from "../lib/sanitize.ts";
+import {
+  parseGitHubRepo,
+  projectEnvVars,
+  sanitizeBranch,
+  sanitizeRel,
+  shellQuote,
+} from "../lib/sanitize.ts";
 import { probePort, runSandbox, waitForPort } from "../agent/sandbox.ts";
 import { activeTurns } from "../agent/turn.ts";
 import { GitHistoryError, readBranchCommits } from "../lib/git-history.ts";
@@ -59,8 +65,7 @@ router.get("/api/sessions/:id/git", async (req, res) => {
   if (owner.sandboxId) {
     try {
       const sandbox = await Sandbox.connect(owner.sandboxId);
-      const run = (command: string) =>
-        runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
+      const run = (command: string) => runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
       const [current, status] = await Promise.all([
         run("git branch --show-current"),
         run(GIT_WORKSPACE_STATUS),
@@ -125,14 +130,12 @@ router.post("/api/sessions/:id/branch", async (req, res) => {
       .json({ error: "The workspace must be available and idle to rename its branch." });
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
-    const run = (command: string) =>
-      runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
+    const run = (command: string) => runSandbox(sandbox, command, WORKSPACE_PATH, 30_000);
     const current = await run("git branch --show-current");
     if (current.exitCode !== 0)
       return res.status(503).json({ error: "Could not read the sandbox branch. Retry." });
     const source = current.stdout.trim();
-    if (!source)
-      return res.status(409).json({ error: "Cannot rename a detached branch." });
+    if (!source) return res.status(409).json({ error: "Cannot rename a detached branch." });
     if (expectedBranch !== undefined && expectedBranch !== source && branch !== source)
       return res.status(409).json({
         error: "The sandbox branch changed. Refresh Git and try again.",
@@ -179,10 +182,20 @@ router.get("/api/sessions/:id/diff", async (req, res) => {
     const sandbox = await Sandbox.connect(owner.sandboxId);
     const workspace = await readWorkspaceDiff(sandbox, WORKSPACE_PATH);
     const branch = owner.diffBaseCommit
-      ? await runSandbox(sandbox, `git diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ ${shellQuote(owner.diffBaseCommit)} HEAD --`, WORKSPACE_PATH)
+      ? await runSandbox(
+          sandbox,
+          `git diff --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ ${shellQuote(owner.diffBaseCommit)} HEAD --`,
+          WORKSPACE_PATH,
+        )
       : null;
     if (branch && branch.exitCode !== 0) throw new Error("Could not read branch changes.");
-    return res.json({ ...patch, persisted: false, workspaceDiff: workspace.diff, branchDiff: branch?.stdout || "", truncated: patch.truncated || workspace.truncated });
+    return res.json({
+      ...patch,
+      persisted: false,
+      workspaceDiff: workspace.diff,
+      branchDiff: branch?.stdout || "",
+      truncated: patch.truncated || workspace.truncated,
+    });
   } catch (error) {
     if (persistedAt || persisted) return res.json(saved);
     console.error("Could not read workspace diff", error);
@@ -729,7 +742,10 @@ router.post("/api/sessions/:id/publish-metadata", async (req, res) => {
   try {
     const sandbox = await Sandbox.connect(owner.sandboxId);
     const files = req.body?.files;
-    if (files !== undefined && (!Array.isArray(files) || files.some((path: unknown) => typeof path !== "string")))
+    if (
+      files !== undefined &&
+      (!Array.isArray(files) || files.some((path: unknown) => typeof path !== "string"))
+    )
       return res.status(400).json({ error: "Invalid file selection." });
     const { diff } = await readWorkspaceDiff(sandbox, WORKSPACE_PATH, null, files);
     const generated = await generateText({
