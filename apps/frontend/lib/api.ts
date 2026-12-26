@@ -1,10 +1,6 @@
 const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 
-export const API =
-  configuredApiUrl ||
-  (process.env.NODE_ENV === "development"
-    ? "http://localhost:3001"
-    : "https://od-backend.vercel.app");
+export const API = configuredApiUrl || "http://localhost:3001";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -42,11 +38,7 @@ export function isUnavailableError(error: unknown): boolean {
 
 const DEFAULT_API_TIMEOUT_MS = 30_000;
 
-function networkError(error: unknown, timedOut: boolean): ApiError {
-  const aborted =
-    typeof DOMException !== "undefined" &&
-    error instanceof DOMException &&
-    error.name === "AbortError";
+function networkError(aborted: boolean, timedOut: boolean): ApiError {
   if (timedOut || aborted) {
     return new ApiError(
       0,
@@ -68,6 +60,10 @@ export async function api<T>(
   init?: RequestInit,
   timeoutMs = DEFAULT_API_TIMEOUT_MS,
 ): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (typeof init?.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const controller = new AbortController();
   let timedOut = false;
   const timeout = setTimeout(() => {
@@ -79,29 +75,39 @@ export async function api<T>(
   if (init?.signal?.aborted) controller.abort();
 
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`${API}${path}`, {
       ...init,
       signal: controller.signal,
       credentials: "include",
-      headers: {
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-        ...init?.headers,
-      },
+      headers,
     });
-  } catch (error) {
-    throw networkError(error, timedOut);
+    text = await response.text();
+  } catch {
+    throw networkError(controller.signal.aborted, timedOut);
   } finally {
     clearTimeout(timeout);
     init?.signal?.removeEventListener("abort", onAbort);
   }
 
+  let data: unknown;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      if (response.ok) {
+        throw new ApiError(
+          response.status,
+          "The API returned an invalid response.",
+          "INVALID_RESPONSE",
+        );
+      }
+    }
+  }
+
   if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as {
-      error?: unknown;
-      code?: unknown;
-      message?: unknown;
-    };
+    const body = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
     const serverMessage =
       typeof body.error === "string"
         ? body.error
@@ -114,19 +120,9 @@ export async function api<T>(
       serverMessage || `Request failed (${response.status})`,
       code,
       serverMessage,
-      body,
+      data,
     );
   }
 
-  const text = await response.text();
-  if (!text) return undefined as T;
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    throw new ApiError(
-      response.status,
-      "The API returned an invalid response.",
-      "INVALID_RESPONSE",
-    );
-  }
+  return data as T;
 }

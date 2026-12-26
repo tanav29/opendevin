@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { IconBrandGithub } from "@tabler/icons-react";
@@ -67,7 +67,7 @@ export default function TaskForm({
   const [prompt, setPrompt, draftReady] = useComposerDraft(
     initialProjectId ? `new-task:${initialProjectId}` : "new-task",
   );
-  const [branch, setBranch] = useState("");
+  const [selectedBranch, setSelectedBranch] = useState("");
   const [branchSearch, setBranchSearch] = useState("");
   const [issueSearch, setIssueSearch] = useState("");
   const [issue, setIssue] = useState<GithubIssue | null>(null);
@@ -77,19 +77,13 @@ export default function TaskForm({
 
   const isLockedToProject = Boolean(initialProjectId);
   const activeProjectId = initialProjectId || resolvedProjectId;
-  const activeProject = useMemo(
-    () => projects.find((project) => project.id === activeProjectId) ?? null,
-    [activeProjectId, projects],
-  );
-  const repositoryLabel =
-    selectedRepo?.fullName ||
-    // activeProject?.repo ||
-    (activeProjectId ? "Empty sandbox" : "Select repository");
-  const sourceBranchLabel = branch || "Choose a branch";
+  const activeProject = projects.find((project) => project.id === activeProjectId);
+  const repositoryLabel = selectedRepo?.fullName || activeProject?.repo || "Empty sandbox";
 
   const reposQuery = useQuery({
     queryKey: ["github-repos"],
     queryFn: () => api<{ repos?: GithubRepo[] }>("/api/github/repos"),
+    enabled: !isLockedToProject,
     retry: false,
     staleTime: 60_000,
   });
@@ -105,8 +99,10 @@ export default function TaskForm({
     const selectionId = ++repoSelectionRef.current;
     setSelectedRepo(repo);
     setRepoSearch("");
-    setBranch("");
+    setSelectedBranch("");
+    setBranchSearch("");
     setIssue(null);
+    setIssueSearch("");
     setResolving(false);
     const existing = matchProject(projects, repo);
     if (existing) {
@@ -121,9 +117,8 @@ export default function TaskForm({
         method: "POST",
         body: JSON.stringify({ repo: repo.htmlUrl }),
       });
-      if (selectionId !== repoSelectionRef.current) return;
-      setResolvedProjectId(created.id);
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      if (selectionId === repoSelectionRef.current) setResolvedProjectId(created.id);
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
     } catch (e) {
       if (selectionId === repoSelectionRef.current) {
         toast.error(e instanceof Error ? e.message : "Could not create workspace");
@@ -138,7 +133,10 @@ export default function TaskForm({
     setSelectedRepo(null);
     setRepoSearch("");
     setIssue(null);
-    setBranch("main");
+    setIssueSearch("");
+    setBranchSearch("");
+    setSelectedBranch("main");
+    setResolving(false);
     const existing = projects.find((project) => !project.repo.trim());
     if (existing) {
       setResolvedProjectId(existing.id);
@@ -151,12 +149,11 @@ export default function TaskForm({
         method: "POST",
         body: JSON.stringify({ repo: "" }),
       });
-      if (selectionId !== repoSelectionRef.current) return;
-      setResolvedProjectId(created.id);
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      if (selectionId === repoSelectionRef.current) setResolvedProjectId(created.id);
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
     } catch (error) {
       if (selectionId === repoSelectionRef.current) {
-        setBranch("");
+        setSelectedBranch("");
         toast.error(error instanceof Error ? error.message : "Could not create workspace");
       }
     } finally {
@@ -182,12 +179,10 @@ export default function TaskForm({
     staleTime: 30_000,
   });
   const branches = useMemo(() => branchesQuery.data?.branches ?? [], [branchesQuery.data]);
-  const defaultBranch = branchesQuery.data?.defaultBranch ?? "";
-
-  useEffect(() => {
-    if (defaultBranch) setBranch(defaultBranch);
-    else if (activeProjectId && !activeProject?.repo.trim()) setBranch("main");
-  }, [defaultBranch, activeProjectId, activeProject?.repo]);
+  const branch =
+    selectedBranch ||
+    branchesQuery.data?.defaultBranch ||
+    (activeProject?.repo === "" ? "main" : "");
 
   const filteredBranches = branches.filter((item) =>
     item.toLowerCase().includes(branchSearch.trim().toLowerCase()),
@@ -205,7 +200,7 @@ export default function TaskForm({
 
   async function runTask(event: FormEvent) {
     event.preventDefault();
-    if (!prompt.trim() || !activeProjectId || !branch.trim() || creating || submittedRef.current)
+    if (!prompt.trim() || !branchEnabled || !branch.trim() || creating || submittedRef.current)
       return;
     submittedRef.current = true;
     setCreating(true);
@@ -275,7 +270,7 @@ export default function TaskForm({
               value={
                 selectedRepo
                   ? String(selectedRepo.id)
-                  : activeProjectId && !activeProject?.repo.trim()
+                  : activeProjectId && !activeProject?.repo
                     ? EMPTY_SANDBOX
                     : ""
               }
@@ -291,7 +286,7 @@ export default function TaskForm({
               <SelectTrigger className="text-sm w-auto border-0 bg-transparent!">
                 <IconBrandGithub className="size-4 shrink-0 text-muted-foreground" />
                 <SelectValue placeholder="Select repo">
-                  {activeProjectId ? repositoryLabel : undefined}
+                  {selectedRepo || activeProjectId ? repositoryLabel : undefined}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -333,16 +328,16 @@ export default function TaskForm({
             disabled={!branchEnabled}
             onValueChange={(value) => {
               if (!value) {
-                setBranch("");
+                setSelectedBranch("");
                 setBranchSearch("");
                 return;
               }
               if (value.startsWith("__create__:")) {
-                setBranch(value.slice("__create__:".length));
+                setSelectedBranch(value.slice("__create__:".length));
                 setBranchSearch("");
                 return;
               }
-              setBranch(value);
+              setSelectedBranch(value);
               setBranchSearch("");
             }}
           >
@@ -442,7 +437,8 @@ export default function TaskForm({
 
         <Button
           type="submit"
-          disabled={creating || resolving || !prompt.trim() || !activeProjectId || !branch.trim()}
+          aria-label="Start task"
+          disabled={creating || !branchEnabled || !prompt.trim() || !branch.trim()}
           size="icon-lg"
         >
           {creating ? <Loader2 className="animate-spin" /> : <ArrowUp />}

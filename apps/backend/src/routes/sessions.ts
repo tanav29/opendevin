@@ -8,6 +8,7 @@ import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts"
 import {
   cancelSandboxProvisioning,
   checkSandboxAvailable,
+  failStaleProvisioning,
   killSandbox,
   provisionSandbox,
   stopSessionSandboxes,
@@ -188,6 +189,10 @@ async function readSessionStatus(id: string, userId: string) {
     });
   let owner = await query();
   if (!owner) throw new HttpError(404, "Session not found");
+  if (await failStaleProvisioning(owner)) {
+    owner = await query();
+    if (!owner) throw new HttpError(404, "Session not found");
+  }
   const sandboxId = owner.sandboxId;
   let [sandboxAvailable, liveReply] = await Promise.all([
     checkSandboxAvailable(sandboxId, { cached: true }),

@@ -35,31 +35,22 @@ export function AppSidebar() {
       variant="sidebar"
       inert={!isMobile && state === "collapsed" ? true : undefined}
     >
-      <SidebarHeader className="gap-2.5 px-3 pt-3 group-data-[collapsible=icon]:px-2">
+      <SidebarHeader className="gap-2.5 pt-3 group-data-[collapsible=icon]:px-2">
         <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
-          <SidebarMenuButton
-            aria-label="OpenDevin home"
-            tooltip="OpenDevin home"
-            className="h-9 min-w-0 gap-2.5 px-0 font-semibold group-data-[collapsible=icon]:p-0!"
-            render={<Link href="/home" onNavigate={closeMobileSidebar} />}
-          >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-              <Code2 aria-hidden="true" />
-            </span>
+
+              <Code2 className="w-8" />
             <span className="truncate">OpenDevin</span>
-          </SidebarMenuButton>
           {/*<SidebarTrigger className="shrink-0 text-muted-foreground" />*/}
         </div>
 
-        <div className="flex group-data-[collapsible=icon]:hidden gap-1">
+        <div className="flex group-data-[collapsible=icon]:hidden gap-1/2">
           <SidebarInput
             aria-label="Search sessions"
-            className="h-full"
+            className="h-full border-none"
             placeholder="Search sessions…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-
           <Button
             aria-label="New session"
             size="icon-lg"
@@ -84,7 +75,7 @@ export function AppSidebar() {
       <div className="h-full p-2 overflow-scroll scrollbar-none">
         <SidebarSessions search={search} pathname={pathname} onNavigate={closeMobileSidebar} />
       </div>
-      <SidebarFooter className="shrink-0 border-t border-sidebar-border px-2 group-data-[collapsible=icon]:hidden">
+      <SidebarFooter className="shrink-0 px-2 group-data-[collapsible=icon]:hidden">
         <Collapsible>
           <CollapsibleTrigger className="flex w-full items-center gap-2  text-left text-sm font-medium text-muted-foreground outline-none transition-colors hover:text-sidebar-foreground p-1">
             Archived sessions

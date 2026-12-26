@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { Sandbox } from "e2b";
+import { CommandExitError, Sandbox } from "e2b";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -33,12 +33,28 @@ const sandboxLease = {
   }),
 };
 Object.assign(globalThis, { prisma: { projectSession, sandboxLease } });
-const { cancelSandboxProvisioning, provisionSandbox } = await import("../src/agent/sandbox.ts");
+const { cancelSandboxProvisioning, cloneRepo, failStaleProvisioning, provisionSandbox } =
+  await import("../src/agent/sandbox.ts");
 
 const sessionId = "session-test";
 const leaseId = "lease-test";
 const sandboxId = "sandbox-test";
 const commandResult = { exitCode: 0, stdout: "base-commit\n", stderr: "" };
+
+test("marks an abandoned creation as failed without overwriting a changed session", async (t) => {
+  const update = t.mock.method(projectSession, "updateMany", async () => ({ count: 1 }));
+  const session = {
+    id: sessionId,
+    status: "queued",
+    sandboxStatus: "creating",
+    updatedAt: new Date(Date.now() - 121_000),
+  };
+  assert.equal(await failStaleProvisioning(session), true);
+  assert.deepEqual(update.mock.calls[0]?.arguments[0].where, session);
+  assert.equal(update.mock.calls[0]?.arguments[0].data.sandboxStatus, "error");
+  assert.equal(await failStaleProvisioning({ ...session, updatedAt: new Date() }), false);
+  assert.equal(update.mock.callCount(), 1);
+});
 
 function stubProvisioning(
   t: TestContext,
@@ -73,6 +89,57 @@ test("retains the sandbox after the session adopts it", async (t) => {
   assert.equal(await provisionSandbox(sessionId, leaseId), true);
   assert.equal(updateMany.mock.calls.at(-1)?.arguments[0].data.diffBaseCommit, "base-commit");
   assert.deepEqual(killed, []);
+});
+
+test("initializes an empty Git workspace before running project setup", async (t) => {
+  const commands: string[] = [];
+  stubProvisioning(t, {
+    setupScript: "test-setup",
+    run: async (command) => {
+      commands.push(command);
+      return commandResult;
+    },
+  });
+
+  assert.equal(await provisionSandbox(sessionId, leaseId), true);
+  const setupIndex = commands.indexOf("test-setup");
+  assert.ok(setupIndex > 0);
+  assert.match(commands[setupIndex - 1], /^git init --initial-branch='main' -- /);
+});
+
+test("private clone fallback checks out the fetched branch without saving credentials in origin", async () => {
+  const token = "test-github-token";
+  const calls: { command: string; envs?: Record<string, string> }[] = [];
+  const sandbox = {
+    commands: {
+      async run(command: string, options?: { envs?: Record<string, string> }) {
+        calls.push({ command, envs: options?.envs });
+        if (
+          command.startsWith("git clone") &&
+          (command.includes("--branch") || !options?.envs?.GIT_CONFIG_VALUE_0)
+        ) {
+          throw new CommandExitError({ exitCode: 128, stderr: "Clone failed", stdout: "" });
+        }
+        return commandResult;
+      },
+    },
+  } as unknown as Sandbox;
+
+  assert.equal(await cloneRepo(sandbox, "https://github.com/example/repo", "feature", token), true);
+  const clones = calls.filter(({ command }) => command.startsWith("git clone"));
+  assert.equal(clones.length, 4);
+  for (const { command } of clones) {
+    assert.match(command, /'https:\/\/github\.com\/example\/repo'/);
+    assert.ok(!command.includes(token));
+  }
+  const fetch = calls.find(({ command }) => command.startsWith("git fetch"));
+  assert.equal(fetch?.command, "git fetch --depth 1 origin 'refs/heads/feature'");
+  assert.equal(fetch.envs?.GIT_CONFIG_KEY_0, "http.https://github.com/.extraHeader");
+  assert.equal(
+    fetch.envs?.GIT_CONFIG_VALUE_0,
+    `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString("base64")}`,
+  );
+  assert.equal(calls.at(-1)?.command, "git checkout -B 'feature' FETCH_HEAD");
 });
 
 test("does not create a sandbox after its slot was released", async (t) => {

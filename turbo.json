@@ -12,6 +12,7 @@
     },
     "build": {
       "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": [".next/**", "dist/**"],
       "env": [
         "DATABASE_URL",
@@ -25,7 +26,8 @@
         "E2B_API_KEY",
         "EXA_API_KEY",
         "GITHUB_CLIENT_ID",
-        "GITHUB_CLIENT_SECRET"
+        "GITHUB_CLIENT_SECRET",
+        "NEXT_PUBLIC_API_URL"
       ]
     },
     "lint": {

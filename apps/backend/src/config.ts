@@ -32,7 +32,9 @@ export const TOOL_LOG_MAX_MESSAGES = 60;
 export const DIFF_MAX_BYTES = 100_000;
 export const MAX_UNTRACKED_FILES = 100;
 
-export const frontendOrigins = env.FRONTEND_ORIGINS.split(", ");
+export const frontendOrigins = env.FRONTEND_ORIGINS.split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 export const LIMITS = {
   messageChars: 20_000,

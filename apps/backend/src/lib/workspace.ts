@@ -162,29 +162,22 @@ export async function snapshotWorkspaceDiff(sessionId: string): Promise<void> {
   }
 }
 
-// Skills installed via skills.sh (`.agents/skills/`, `skills-lock.json`) are
-// agent tooling, not project code. Keep them out of version control so
-// commits and the Changes tab only ever carry real code changes. Idempotent.
 export async function ensureSkillsIgnored(sandbox: Sandbox, cwd: string): Promise<void> {
-  const file = `${cwd}/.gitignore`;
-  const entries = [".agents/", "skills-lock.json"];
-  let current = "";
-  try {
-    const contents = await sandbox.files.read(file);
-    if (typeof contents === "string") current = contents;
-  } catch {
-    // No .gitignore yet — create one below.
-  }
-  const missing = entries.filter(
-    (entry) =>
-      !new RegExp(`(^|\\n)${entry.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\n|$)`).test(current),
+  // These files are local to the sandbox, and the exclude rules should be too.
+  const result = await runSandbox(
+    sandbox,
+    `set -e
+exclude=$(git rev-parse --git-path info/exclude)
+mkdir -p -- "$(dirname -- "$exclude")"
+touch -- "$exclude"
+for pattern in /.agents/ /skills-lock.json; do
+  if ! grep -Fxq -- "$pattern" "$exclude"; then
+    printf '\\n%s\\n' "$pattern" >> "$exclude"
+  fi
+done`,
+    cwd,
   );
-  if (missing.length === 0) return;
-  const base = current && !current.endsWith("\n") ? `${current}\n` : current;
-  await sandbox.files.write(
-    file,
-    `${base}\n# Agent skills installed from skills.sh (tooling, not project code)\n${missing.join("\n")}\n`,
-  );
+  if (result.exitCode !== 0) throw new Error("Could not exclude local skill files from Git.");
 }
 
 const TREE_SKIP_DIRS: Record<string, true> = { ".git": true, node_modules: true };

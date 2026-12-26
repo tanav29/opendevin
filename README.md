@@ -26,19 +26,17 @@ apps/frontend   Next.js 16 + React 19 application     http://localhost:3000
 apps/backend    Express 5 API                         http://localhost:3001
                 Better Auth + Prisma + PostgreSQL
                 OpenRouter AI SDK + E2B sandboxes
-docs/           Design and implementation notes
 ```
 
 The frontend calls the backend over HTTP. The backend owns authentication, persistence, project and session APIs, sandbox lifecycle, agent execution, terminal access, diffs, previews, and GitHub publishing.
 
 Important backend modules:
 
-- `apps/backend/src/index.ts` — starts the API
-- `apps/backend/src/application.ts` — Express app, CORS, Better Auth, routes, and errors
+- `apps/backend/src/index.ts` — Express entry point, CORS, and route registration
 - `apps/backend/src/routes/` — project, session, chat, workspace, GitHub, and health routes
 - `apps/backend/src/auth/auth.ts` — Better Auth configuration
-- `apps/backend/src/chat.ts` and `apps/backend/src/agent.ts` — agent turns, streaming, tools, and persistence
-- `apps/backend/src/sandbox.ts` — E2B creation, repository cloning, commands, and port probing
+- `apps/backend/src/agent/chat.ts` and `apps/backend/src/agent/agent.ts` — agent turns, streaming, tools, and persistence
+- `apps/backend/src/agent/sandbox.ts` — E2B creation, repository cloning, commands, and port probing
 - `apps/backend/src/routes/terminal.ts` — authorizes direct terminal access to the session sandbox
 - `apps/backend/prisma/schema.prisma` — PostgreSQL data model
 
@@ -51,7 +49,7 @@ Important frontend directories:
 
 ## Requirements
 
-- Node.js 22 or newer
+- Node.js 22.19 or newer
 - pnpm 11 (the root `package.json` pins pnpm 11.21.0; `corepack enable` is recommended)
 - A GitHub OAuth app
 - An OpenRouter API key
@@ -85,7 +83,7 @@ E2B_API_KEY="your-e2b-api-key"
 
 `MODEL` may be a full OpenRouter model ID such as `anthropic/claude-sonnet-4`; a model without a provider prefix is automatically treated as an OpenAI model. The backend currently reads `OPENROUTER_API_KEY` and does not use a separate `OPENAI_API_KEY`.
 
-Configure the frontend API URL with `NEXT_PUBLIC_API_URL` in `apps/frontend/.env`. Set `FRONTEND_ORIGINS` to the frontend origin for authentication and CORS. For multiple origins, list the primary origin first and separate entries with a comma and space. Optionally set `EXA_API_KEY` to enable agent web search.
+The frontend uses `http://localhost:3001` by default. Set `NEXT_PUBLIC_API_URL` in `apps/frontend/.env` or in the build environment when deploying to a different API URL. Next.js embeds the URL at build time. Set `FRONTEND_ORIGINS` to the allowed frontend origins for authentication and CORS. Separate multiple origins with commas and list the primary origin first. Optionally set `EXA_API_KEY` to enable agent web search.
 
 Set `REDIS_URL` to the same Redis instance on each backend to recover in-progress replies after a reload. Completed replies are saved to PostgreSQL. A connected chat can still stream if Redis is unconfigured or unavailable.
 
@@ -102,10 +100,10 @@ Free accounts can run 5 concurrent sandboxes and Pro accounts can run 20. Settin
 
 ## Test chat with Emulate
 
-Set `TESTING=true` in `apps/backend/.env`, then run this command from the repository root and restart the backend.
+Set `NODE_ENV=test` in `apps/backend/.env`, then run this command from the repository root and restart the backend.
 
 ```bash
-pnpm dlx emulate@0.15.0 start --service ai --port 4014 --seed emulate.config.yaml
+pnpm --filter @opendevin/backend emulate
 ```
 
 Chat inference uses Emulate without an OpenRouter key. Sign in and start a blank workspace to test the real session UI and sandbox tools. A regular prompt streams a randomized Markdown summary, plan updates, live command output, successful and failed tools, a downloadable report, and follow-up suggestions. The file tools write sample files under `.opendevin-emulate/` in the workspace. Web search uses `EXA_API_KEY` if configured.
@@ -153,12 +151,15 @@ pnpm format:fix                               # Format every workspace
 pnpm --filter @opendevin/frontend dev        # Run only the frontend
 pnpm --filter @opendevin/backend dev         # Run only the backend
 pnpm --filter @opendevin/backend build       # Generate Prisma Client and compile API
+pnpm --filter @opendevin/backend test        # Run backend tests
 pnpm --filter @opendevin/backend start       # Run the compiled backend
 pnpm --filter @opendevin/backend exec prisma migrate deploy # Apply database migrations
 pnpm --filter @opendevin/backend db:migrate  # Create/apply a development migration
 pnpm --filter @opendevin/backend db:reset    # Reset the development database
 pnpm --filter @opendevin/backend exec prisma studio
 ```
+
+Set `TEST_REDIS_URL` to run the Redis integration tests against a development Redis instance.
 
 ## Typical workflow
 

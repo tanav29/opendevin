@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useId } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -9,19 +8,12 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import {
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  useSidebar,
-} from "@/components/ui/sidebar";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { statusLabel } from "@/components/ui/status-dot";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import { basename, timeAgo, timestamp } from "@/lib/format";
+import { basename, timeAgo } from "@/lib/format";
 import { pageUrl, uniqueItems, type Page } from "@/lib/page";
-import { Button } from "../ui/button";
 import { Check } from "lucide-react";
 
 type Session = {
@@ -30,19 +22,11 @@ type Session = {
   status: string;
   sandboxStatus: string;
   branch: string;
-  model: string;
   updatedAt: string;
   createdAt: string;
   archivedAt: string | null;
   project: { repo: string };
 };
-
-function sandboxLabel(status: string) {
-  if (status === "ready") return "Ready";
-  if (status === "error") return "Failed";
-  if (["pending", "creating", "cloning", "setting-up"].includes(status)) return "Starting";
-  return status || "Unknown";
-}
 
 function sessionStatusLabel(status: string) {
   if (status === "archived") return "Archived";
@@ -61,14 +45,11 @@ function SessionRow({
   active: boolean;
   onNavigate: () => void;
 }) {
-  const { isMobile } = useSidebar();
   const queryClient = useQueryClient();
-  const tooltipId = useId();
   const title = session.title.trim() || "Untitled session";
   const repo = session.project.repo;
   const project = repo ? basename(repo).replace(/\.git$/, "") : "Empty sandbox";
   const branch = session.branch || "No branch";
-  const model = session.model?.split("/").at(-1) || "Unknown model";
   const status = session.archivedAt
     ? "archived"
     : session.status === "failed" ||
@@ -96,7 +77,6 @@ function SessionRow({
         href={`/home/s/${session.id}`}
         onNavigate={onNavigate}
         aria-current={active ? "page" : undefined}
-        aria-describedby={tooltipId}
         className="flex min-w-0 flex-col gap-1 rounded-md px-2.5 py-2.5 text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset aria-[current=page]:bg-sidebar-accent"
       >
         <span className="flex min-w-0 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
@@ -131,27 +111,26 @@ function SessionRow({
             {sessionStatusLabel(status)}
           </span>
         </span>
-
-        {!session.archivedAt && (
-          <button
-            type="button"
-            aria-label={`Archive ${title}`}
-            title="Archive session"
-            disabled={archiveMutation.isPending}
-            onClick={() => archiveMutation.mutate()}
-            className="absolute top-1 right-2 flex items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors text-xs cursor-pointer"
-          >
-            <Check className="w-4 mr-1" /> Archive
-          </button>
-        )}
-        {archiveMutation.isError && (
-          <p role="alert" className="px-2.5 pb-2 text-xs text-destructive">
-            {archiveMutation.error instanceof Error
-              ? archiveMutation.error.message
-              : "Could not archive session"}
-          </p>
-        )}
       </Link>
+      {!session.archivedAt && (
+        <button
+          type="button"
+          aria-label={`Archive ${title}`}
+          title="Archive session"
+          disabled={archiveMutation.isPending}
+          onClick={() => archiveMutation.mutate()}
+          className="absolute top-1 right-2 flex items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-sidebar-ring disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors text-xs cursor-pointer"
+        >
+          <Check className="w-4 mr-1" /> Archive
+        </button>
+      )}
+      {archiveMutation.isError && (
+        <p role="alert" className="px-2.5 pb-2 text-xs text-destructive">
+          {archiveMutation.error instanceof Error
+            ? archiveMutation.error.message
+            : "Could not archive session"}
+        </p>
+      )}
     </SidebarMenuItem>
   );
 }

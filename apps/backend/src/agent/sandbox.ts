@@ -68,71 +68,71 @@ export async function cloneRepo(
     sandbox.commands.run(
       `rm -rf ${shellQuote(WORKSPACE_PATH)} && mkdir -p ${shellQuote(WORKSPACE_PATH)}`,
     );
-  const authedUrl =
+  const authEnv =
     token && isGitHub
-      ? url.replace(/^https:\/\/github\.com\//i, `https://oauth2:${token}@github.com/`)
-      : null;
+      ? {
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
+          GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`oauth2:${token}`).toString("base64")}`,
+        }
+      : undefined;
 
-  async function tryClone(targetUrl: string, targetBranch: string) {
+  async function tryClone(targetBranch: string, credentials?: Record<string, string>) {
     const branchArg = targetBranch ? ` --branch ${shellQuote(targetBranch)}` : "";
     return runSandbox(
       sandbox,
-      `git clone --depth 1${branchArg} ${shellQuote(targetUrl)} ${shellQuote(WORKSPACE_PATH)}`,
+      `git clone --depth 1${branchArg} -- ${shellQuote(url)} ${shellQuote(WORKSPACE_PATH)}`,
       "/tmp",
       120_000,
+      { ...credentials, GIT_TERMINAL_PROMPT: "0" },
     );
   }
 
-  async function scrubOrigin() {
-    await sandbox.commands
-      .run(`git -C ${shellQuote(WORKSPACE_PATH)} remote set-url origin ${shellQuote(url)}`)
-      .catch(() => undefined);
-  }
-
-  await cleanWorkspace();
-  let result = await tryClone(url, branch);
-  if (result.exitCode !== 0 && authedUrl) {
+  async function clone(targetBranch: string) {
     await cleanWorkspace();
-    result = await tryClone(authedUrl, branch);
-    if (result.exitCode === 0) await scrubOrigin();
+    const result = await tryClone(targetBranch);
+    if (result.exitCode === 0 || !authEnv) return { result, credentials: undefined };
+    await cleanWorkspace();
+    return { result: await tryClone(targetBranch, authEnv), credentials: authEnv };
   }
-  if (result.exitCode === 0) return Boolean(branch);
 
-  // Branch may be new (not on remote): clone default then checkout -B.
+  const selected = await clone(branch);
+  if (selected.result.exitCode === 0) return Boolean(branch);
+
+  // A new branch starts at the remote default branch. Confirm that the requested
+  // branch is absent before using that base.
   if (branch) {
-    await cleanWorkspace();
-    result = await tryClone(url, "");
-    if (result.exitCode !== 0 && authedUrl) {
-      await cleanWorkspace();
-      result = await tryClone(authedUrl, "");
-    }
-    if (result.exitCode === 0) {
-      await scrubOrigin();
-      const cwd = WORKSPACE_PATH;
-      const fetchOut = await runSandbox(
-        sandbox,
-        `git fetch origin ${shellQuote(branch)} --depth 1`,
-        cwd,
-      ).catch(() => ({ exitCode: 128, stdout: "", stderr: "" }));
-      if (fetchOut.exitCode === 0) {
-        const co = await runSandbox(sandbox, `git checkout ${shellQuote(branch)}`, cwd).catch(
-          () => ({ exitCode: 128, stdout: "", stderr: "" }),
-        );
-        if (co.exitCode === 0) return true;
+    const fallback = await clone("");
+    if (fallback.result.exitCode === 0) {
+      const run = (command: string) =>
+        runSandbox(sandbox, command, WORKSPACE_PATH, 30_000, {
+          ...fallback.credentials,
+          GIT_TERMINAL_PROMPT: "0",
+        });
+      const ref = shellQuote(`refs/heads/${branch}`);
+      const remote = await run(`git ls-remote --exit-code --refs origin ${ref}`);
+      if (remote.exitCode === 0) {
+        const fetched = await run(`git fetch --depth 1 origin ${ref}`);
+        if (fetched.exitCode !== 0)
+          throw new Error("Could not fetch the selected repository branch.");
+      } else if (remote.exitCode !== 2) {
+        throw new Error("Could not check whether the selected repository branch exists.");
       }
-      const create = await runSandbox(sandbox, `git checkout -B ${shellQuote(branch)}`, cwd).catch(
-        () => ({ exitCode: 128, stdout: "", stderr: "" }),
+      const startPoint = remote.exitCode === 0 ? " FETCH_HEAD" : "";
+      const checkout = await runSandbox(
+        sandbox,
+        `git checkout -B ${shellQuote(branch)}${startPoint}`,
+        WORKSPACE_PATH,
       );
-      if (create.exitCode === 0) return false;
+      if (checkout.exitCode === 0) return remote.exitCode === 0;
+      throw new Error("Repository branch checkout failed.");
     }
   }
-  if (result.exitCode !== 0) {
-    const raw = (result.stderr || result.stdout || "git clone failed").slice(0, 2000);
-    const hint =
-      !token && isGitHub ? " The repository may be private — sign in with GitHub and retry." : "";
-    throw new Error(`${raw}${hint}`);
-  }
-  throw new Error("Repository checkout failed.");
+  throw new Error(
+    isGitHub
+      ? "Could not clone the repository. Check the URL and your GitHub repository access."
+      : "Could not clone the repository. Check the URL and confirm the repository is accessible.",
+  );
 }
 
 export async function ensureRipgrep(sandbox: Sandbox): Promise<void> {
@@ -162,6 +162,41 @@ export async function provisionSandbox(sessionId: string, leaseId: string): Prom
 }
 
 const CREATE_REQUEST_TIMEOUT_MS = 30_000;
+
+// Leave room for the provider request, repository retries, and setup commands.
+// A process can disappear during any of these phases (for example on restart).
+const PROVISIONING_PHASE_TIMEOUT_MS: Record<string, number> = {
+  pending: 120_000,
+  creating: 120_000,
+  cloning: 15 * 60_000,
+  "setting-up": 8 * 60_000,
+};
+
+export async function failStaleProvisioning(session: {
+  id: string;
+  status: string;
+  sandboxStatus: string;
+  updatedAt: Date;
+}): Promise<boolean> {
+  const timeout = PROVISIONING_PHASE_TIMEOUT_MS[session.sandboxStatus];
+  if (session.status !== "queued" || !timeout || Date.now() - session.updatedAt.getTime() < timeout)
+    return false;
+
+  const result = await prisma.projectSession.updateMany({
+    where: {
+      id: session.id,
+      status: "queued",
+      sandboxStatus: session.sandboxStatus,
+      updatedAt: session.updatedAt,
+    },
+    data: {
+      status: "failed",
+      sandboxStatus: "error",
+      lastError: "Sandbox setup was interrupted or timed out. Reconnect the sandbox to try again.",
+    },
+  });
+  return result.count === 1;
+}
 
 async function provisionSandboxUnlocked(sessionId: string, leaseId: string): Promise<boolean> {
   const now = new Date();
@@ -260,6 +295,14 @@ async function provisionSandboxUnlocked(sessionId: string, leaseId: string): Pro
         data: { sandboxStatus: "setting-up", status: "queued" },
       });
       if (settingUp.count !== 1 || provisioningCanceled(sessionId)) return false;
+    } else {
+      const initialized = await runSandbox(
+        sandbox,
+        `git init --initial-branch=${shellQuote(existing.branch || "main")} -- ${shellQuote(WORKSPACE_PATH)}`,
+        "/tmp",
+      );
+      if (initialized.exitCode !== 0) throw new Error("Could not initialize the empty workspace.");
+      if (provisioningCanceled(sessionId)) return false;
     }
 
     // Project setup script (env install, e.g. `pnpm install`). Runs once after
