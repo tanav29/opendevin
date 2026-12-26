@@ -83,7 +83,7 @@ export default function TaskForm({
   );
   const repositoryLabel =
     selectedRepo?.fullName ||
-    activeProject?.repo ||
+    // activeProject?.repo ||
     (activeProjectId ? "Empty sandbox" : "Select repository");
   const sourceBranchLabel = branch || "Choose a branch";
 
@@ -254,15 +254,6 @@ export default function TaskForm({
 
   return (
     <form onSubmit={runTask} className="relative space-y-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-muted-foreground">
-        <span>
-          Repository: <span className="font-medium text-foreground">{repositoryLabel}</span>
-        </span>
-        <span>
-          Source branch:{" "}
-          <span className="font-mono font-medium text-foreground">{sourceBranchLabel}</span>
-        </span>
-      </div>
       <div className="relative">
         <Textarea
           value={prompt}
@@ -297,14 +288,13 @@ export default function TaskForm({
                 if (repo) void handleRepoSelect(repo);
               }}
             >
-              <SelectTrigger className="text-xs w-auto border-0 bg-transparent!">
-                <IconBrandGithub className="size-3.5 shrink-0 text-muted-foreground" />
+              <SelectTrigger className="text-sm w-auto border-0 bg-transparent!">
+                <IconBrandGithub className="size-4 shrink-0 text-muted-foreground" />
                 <SelectValue placeholder="Select repo">
                   {activeProjectId ? repositoryLabel : undefined}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={EMPTY_SANDBOX}>Empty sandbox</SelectItem>
                 <div onKeyDown={(e) => e.stopPropagation()}>
                   <Input
                     value={repoSearch}
@@ -314,7 +304,7 @@ export default function TaskForm({
                     onClick={(e) => e.stopPropagation()}
                   />
                 </div>
-                <hr className="my-2" />
+                <SelectItem value={EMPTY_SANDBOX}>Empty sandbox</SelectItem>
                 {reposQuery.isPending ? (
                   <div className="px-2 py-4 text-center text-xs text-muted-foreground">
                     Loading repos…
@@ -356,8 +346,8 @@ export default function TaskForm({
               setBranchSearch("");
             }}
           >
-            <SelectTrigger className="h-8 bg-transparent w-auto max-w-44 border-0 text-xs bg-transparent!">
-              <GitBranch className="size-3 shrink-0 text-muted-foreground" />
+            <SelectTrigger className="h-8 bg-transparent w-auto max-w-44 border-0 text-sm bg-transparent!">
+              <GitBranch className="size-4 shrink-0 text-muted-foreground" />
               <SelectValue placeholder={resolving ? "Creating workspace…" : "Branch"} />
             </SelectTrigger>
             <SelectContent>
@@ -369,7 +359,6 @@ export default function TaskForm({
                   className="text-xs rounded-sm"
                   onClick={(e) => e.stopPropagation()}
                 />
-                <hr className="my-2" />
               </div>
               {branchesQuery.isPending ? (
                 <div className="px-2 py-4 text-center text-xs text-muted-foreground">
@@ -414,11 +403,9 @@ export default function TaskForm({
               setIssueSearch("");
             }}
           >
-            <SelectTrigger className="h-8 w-auto max-w-44 border-0 text-xs bg-transparent!">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <CircleDot className="size-3 shrink-0 text-muted-foreground" />
+            <SelectTrigger className="h-8 bg-transparent w-auto max-w-44 border-0 text-sm bg-transparent!">
+                <CircleDot className="size-4 shrink-0 text-muted-foreground" />
                 <SelectValue placeholder="Attach Issue" />
-              </span>
             </SelectTrigger>
             <SelectContent>
               <div onKeyDown={(e) => e.stopPropagation()}>
@@ -429,7 +416,6 @@ export default function TaskForm({
                   className="text-xs rounded-sm"
                   onClick={(e) => e.stopPropagation()}
                 />
-                <hr className="my-2" />
               </div>
               {issuesQuery.isPending ? (
                 <div className="px-2 py-4 text-center text-xs text-muted-foreground">
@@ -457,7 +443,7 @@ export default function TaskForm({
         <Button
           type="submit"
           disabled={creating || resolving || !prompt.trim() || !activeProjectId || !branch.trim()}
-          size="icon-sm"
+          size="icon-lg"
         >
           {creating ? <Loader2 className="animate-spin" /> : <ArrowUp />}
         </Button>

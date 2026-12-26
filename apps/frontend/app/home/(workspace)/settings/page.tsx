@@ -1,13 +1,13 @@
 "use client";
 
-import { IconSettings, IconLogout, IconArrowLeft, IconBrandGithub } from "@tabler/icons-react";
+import { IconLogout, IconBrandGithub } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { ApiErrorState } from "@/components/api-error-state";
-import { PageHeader, PageShell, PageContainer } from "@/components/ui/page-header";
+import { PageContainer } from "@/components/layout/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/hooks/use-session";
 import { api } from "@/lib/api";
@@ -32,19 +32,7 @@ export default function Settings() {
   const profileUrl = me?.github.profileUrl;
 
   return (
-    <PageShell
-      header={
-        <PageHeader
-          title="Settings"
-          icon={<IconSettings className="size-4" />}
-          actions={
-            <Button variant="ghost" size="sm" onClick={() => (window.location.href = "/home")}>
-              <IconArrowLeft className="size-4" /> Dashboard
-            </Button>
-          }
-        />
-      }
-    >
+    <>
       <PageContainer size="sm" className="py-8">
         <Card>
           <CardContent className="flex items-center gap-3 p-4">
@@ -115,6 +103,6 @@ export default function Settings() {
         </Card>
         {status === "signed-in" && me && <ExpandedSettings userId={me.user.id} />}
       </PageContainer>
-    </PageShell>
+    </>
   );
 }

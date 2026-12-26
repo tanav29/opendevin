@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { IconTerminal } from "@tabler/icons-react";
 
 import { Button } from "@/components/ui/button";
-import { PageHeader, PageShell, PageContainer } from "@/components/ui/page-header";
+import { PageContainer } from "@/components/layout/page-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import TaskForm from "@/components/task-form";
@@ -104,7 +104,7 @@ export default function Home() {
 
   if ((projectsQuery.isError || sessionsQuery.isError) && !hasWorkspaceData) {
     return (
-      <PageShell header={<PageHeader title="Home" />}>
+      <>
         <PageContainer size="wide" className="py-8">
           <ApiErrorState
             error={workspaceError}
@@ -116,12 +116,12 @@ export default function Home() {
             }}
           />
         </PageContainer>
-      </PageShell>
+      </>
     );
   }
 
   return (
-    <PageShell header={<PageHeader title="Home" />}>
+    <>
       <PageContainer size="wide" className="py-8">
         {(projectsQuery.isError || sessionsQuery.isError) && (
           <ApiErrorState
@@ -173,6 +173,6 @@ export default function Home() {
           )}
         </div>
       </PageContainer>
-    </PageShell>
+    </>
   );
 }

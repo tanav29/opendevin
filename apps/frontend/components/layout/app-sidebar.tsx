@@ -58,9 +58,10 @@ export function AppSidebar() {
 
         {signedIn && (
           <>
-            <div className="flex group-data-[collapsible=icon]:hidden">
+            <div className="flex group-data-[collapsible=icon]:hidden gap-1">
               <SidebarInput
                 aria-label="Search sessions"
+                className="h-full"
                 placeholder="Search sessions…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -68,7 +69,8 @@ export function AppSidebar() {
 
               <Button
                 aria-label="New session"
-                size="icon"
+                size="icon-lg"
+                variant={"ghost"}
                 render={<Link href="/home" onNavigate={closeMobileSidebar} />}
               >
                 <IconPlus aria-hidden="true" />
@@ -77,7 +79,8 @@ export function AppSidebar() {
                 aria-label="Settings"
                 aria-current={pathname === "/home/settings" ? "page" : undefined}
                 className="aria-[current=page]:bg-sidebar-accent"
-                size="icon"
+                size="icon-lg"
+                variant={"ghost"}
                 render={<Link href="/home/settings" onNavigate={closeMobileSidebar} />}
               >
                 <IconSettings aria-hidden="true" />

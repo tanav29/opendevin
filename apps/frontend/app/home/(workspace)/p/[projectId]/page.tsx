@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ApiErrorState, isNotFoundError } from "@/components/api-error-state";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { PageHeader, PageShell, PageContainer } from "@/components/ui/page-header";
+import { PageContainer, PageTitle } from "@/components/layout/page-shell";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmProvider, useConfirm } from "@/components/ui/confirm";
@@ -205,7 +205,8 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
 
   if (loading) {
     return (
-      <PageShell header={<PageHeader title="Loading…" />}>
+      <>
+        <PageTitle title="Loading…" />
         <PageContainer size="wide" className="py-8">
           <div className="animate-pulse space-y-6">
             <div className="h-9 w-48 rounded bg-muted" />
@@ -220,13 +221,14 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
             </div>
           </div>
         </PageContainer>
-      </PageShell>
+      </>
     );
   }
 
   if (projectQuery.isError && !notFound && !project) {
     return (
-      <PageShell header={<PageHeader title="Project unavailable" />}>
+      <>
+        <PageTitle title="Project unavailable" />
         <PageContainer size="wide" className="py-8">
           <ApiErrorState
             error={projectQuery.error}
@@ -238,13 +240,14 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
             }}
           />
         </PageContainer>
-      </PageShell>
+      </>
     );
   }
 
   if (notFound || !project) {
     return (
-      <PageShell header={<PageHeader title="Not found" />}>
+      <>
+        <PageTitle title="Not found" />
         <PageContainer className="py-16 text-center">
           <EmptyState
             icon={<IconFolder className="size-4" />}
@@ -253,34 +256,27 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
             action={{ label: "Back to dashboard", onClick: () => (window.location.href = "/home") }}
           />
         </PageContainer>
-      </PageShell>
+      </>
     );
   }
 
   return (
-    <PageShell
-      header={
-        <PageHeader
-          title={repoName(project.repo)}
-          actions={
-            <div className="flex items-center gap-1.5">
-              <Button variant="outline" size="sm" onClick={() => setConfigOpen(true)}>
-                <IconSettings className="size-4" /> Config
-              </Button>
-              <Button
-                variant="destructive"
-                size="icon-sm"
-                onClick={() => void deleteProject()}
-                disabled={deleting}
-              >
-                {deleting ? <Loader2 className="animate-spin" /> : <IconTrash />}
-              </Button>
-            </div>
-          }
-        />
-      }
-    >
+    <>
+      <PageTitle title={repoName(project.repo)} />
       <PageContainer size="wide" className="py-6">
+        <div className="flex justify-end gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => setConfigOpen(true)}>
+            <IconSettings className="size-4" /> Config
+          </Button>
+          <Button
+            variant="destructive"
+            size="icon-sm"
+            onClick={() => void deleteProject()}
+            disabled={deleting}
+          >
+            {deleting ? <Loader2 className="animate-spin" /> : <IconTrash />}
+          </Button>
+        </div>
         {projectQuery.isError && (
           <ApiErrorState
             error={projectQuery.error}
@@ -484,6 +480,6 @@ function ProjectPageInner({ params }: { params: Promise<{ projectId: string }> }
           </div>
         </div>
       </PageContainer>
-    </PageShell>
+    </>
   );
 }

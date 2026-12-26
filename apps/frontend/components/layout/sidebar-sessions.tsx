@@ -21,6 +21,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { api } from "@/lib/api";
 import { basename, timeAgo, timestamp } from "@/lib/format";
 import { pageUrl, uniqueItems, type Page } from "@/lib/page";
+import { Button } from "../ui/button";
+import { Check } from "lucide-react";
 
 type Session = {
   id: string;
@@ -90,10 +92,7 @@ function SessionRow({
 
   return (
     <SidebarMenuItem hidden={!session.archivedAt && pendingArchives.length > 0}>
-      <Tooltip>
-        <TooltipTrigger
-          delay={350}
-          render={<Link href={`/home/s/${session.id}`} onNavigate={onNavigate} />}
+        <Link href={`/home/s/${session.id}`} onNavigate={onNavigate}
           aria-current={active ? "page" : undefined}
           aria-describedby={tooltipId}
           className="flex min-w-0 flex-col gap-1 rounded-md px-2.5 py-2.5 text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset aria-[current=page]:bg-sidebar-accent"
@@ -118,8 +117,8 @@ function SessionRow({
               {timeAgo(session.createdAt)}
             </span>
           </span>
-          <span className="truncate text-sm leading-5 font-medium">{title}</span>
-          <span className="flex min-w-0 items-center justify-between gap-2 text-xs leading-4">
+          <span className="truncate text-md font-medium mt-1 capitalize">{title}</span>
+          <span className="flex min-w-0 items-center justify-between gap-2 text-xs">
             <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
               <span className="truncate">{branch}</span>
             </span>
@@ -129,66 +128,28 @@ function SessionRow({
             >
               {sessionStatusLabel(status)}
             </span>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent
-          id={tooltipId}
-          role="tooltip"
-          side={isMobile ? "top" : "right"}
-          sideOffset={10}
-          className="block max-w-[min(19rem,calc(100vw-2rem))] p-3"
-        >
-          <div className="font-semibold [overflow-wrap:anywhere]">{title}</div>
-          <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 [&>dd]:[overflow-wrap:anywhere] [&>dt]:opacity-75">
-            <dt>Project</dt>
-            <dd>{repo || project}</dd>
-            <dt>Branch</dt>
-            <dd>{branch}</dd>
-            <dt>Model</dt>
-            <dd>{session.model || model}</dd>
-            <dt>Status</dt>
-            <dd>{sessionStatusLabel(status)}</dd>
-            {!session.archivedAt && (
-              <>
-                <dt>Sandbox</dt>
-                <dd>{sandboxLabel(session.sandboxStatus)}</dd>
-              </>
-            )}
-            <dt>Created</dt>
-            <dd>{timestamp(session.createdAt)}</dd>
-            {session.archivedAt ? (
-              <>
-                <dt>Archived</dt>
-                <dd>{timestamp(session.archivedAt)}</dd>
-              </>
-            ) : (
-              <>
-                <dt>Updated</dt>
-                <dd>{timestamp(session.updatedAt)}</dd>
-              </>
-            )}
-          </dl>
-        </TooltipContent>
-      </Tooltip>
-      {!session.archivedAt && (
-        <button
-          type="button"
-          aria-label={`Archive ${title}`}
-          title="Archive session"
-          disabled={archiveMutation.isPending}
-          onClick={() => archiveMutation.mutate()}
-          className="absolute top-2 right-2 flex items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors text-xs cursor-pointer"
-        >
-          archive
-        </button>
-      )}
-      {archiveMutation.isError && (
-        <p role="alert" className="px-2.5 pb-2 text-xs text-destructive">
-          {archiveMutation.error instanceof Error
-            ? archiveMutation.error.message
-            : "Could not archive session"}
-        </p>
-      )}
+        </span>
+
+        {!session.archivedAt && (
+          <button
+            type="button"
+            aria-label={`Archive ${title}`}
+            title="Archive session"
+            disabled={archiveMutation.isPending}
+            onClick={() => archiveMutation.mutate()}
+            className="absolute top-1 right-2 flex items-center justify-center text-muted-foreground opacity-0 outline-none hover:text-sidebar-foreground focus-visible:opacity-100 disabled:opacity-50 group-hover/menu-item:opacity-100 group-focus-within/menu-item:opacity-100 max-md:opacity-100 transition-colors text-xs cursor-pointer"
+          >
+            <Check className="w-4 mr-1" /> Archive
+          </button>
+        )}
+        {archiveMutation.isError && (
+          <p role="alert" className="px-2.5 pb-2 text-xs text-destructive">
+            {archiveMutation.error instanceof Error
+              ? archiveMutation.error.message
+              : "Could not archive session"}
+          </p>
+        )}
+      </Link>
     </SidebarMenuItem>
   );
 }
