@@ -5,25 +5,19 @@ import { listSessions } from "../db/session-pages.ts";
 import { readMessageList } from "../db/message-list.ts";
 import { env, WORKSPACE_PATH } from "../config.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
-import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
+import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox, stopSessionSandboxes } from "../agent/sandbox.ts";
+import { createSessionWithSandbox } from "../agent/sandbox-quota.ts";
 import { activeTurns, stopAgentTurn } from "../agent/turn.ts";
 import { getLifecycle, WORKSPACE_LEASE_MS, workspaceLocked, workspaceOperations } from "../lib/lifecycle.ts";
-import { readLiveReply } from "../lib/live-reply.ts";
+import { readLiveReply, requestLiveStop } from "../lib/live-reply.ts";
 import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
 
 const router = Router();
 
 // A database compare-and-swap also excludes requests handled by another process.
 async function lockWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>): Promise<() => Promise<void>> {
-  if (
-    owner.archivedAt ||
-    activeTurns.has(owner.id) ||
-    !["idle", "stopped", "failed", "interrupted"].includes(owner.status) ||
-    !["ready", "error"].includes(owner.sandboxStatus) ||
-    workspaceLocked(owner) ||
-    workspaceOperations.has(owner.id)
-  ) {
-    throw new HttpError(409, "Wait for an idle, unarchived session before replacing the sandbox.");
+  if (workspaceLocked(owner) || workspaceOperations.has(owner.id)) {
+    throw new HttpError(409, "Wait for the current sandbox operation to finish.");
   }
   const operation = randomUUID();
   workspaceOperations.add(owner.id);
@@ -32,7 +26,6 @@ async function lockWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>): P
       where: {
         id: owner.id,
         updatedAt: owner.updatedAt,
-        archivedAt: null,
         OR: [
           { workspaceOperation: null },
           { workspaceOperationAt: { lt: new Date(Date.now() - WORKSPACE_LEASE_MS) } },
@@ -57,34 +50,42 @@ async function lockWorkspace(owner: Awaited<ReturnType<typeof ownedSession>>): P
   };
 }
 
-async function createFreshSessionSandbox(owner: Awaited<ReturnType<typeof ownedSession>>) {
-  // Reuse normal provisioning/setup without changing the original session on failure.
-  const candidate = await prisma.projectSession.create({
-    data: {
-      projectId: owner.projectId,
-      title: "Preparing replacement sandbox",
-      archivedAt: new Date(),
-      sandboxStatus: "creating",
-      status: "queued",
-      branch: owner.branch,
-    },
-  });
-  let sandboxId = "";
+async function stopSandboxForSession(
+  owner: Awaited<ReturnType<typeof ownedSession>>,
+  action: "stop" | "archive" | "delete",
+) {
+  const unlock = await lockWorkspace(owner);
   try {
-    const ready = await provisionSandbox(candidate.id);
-    const result = await prisma.projectSession.findUniqueOrThrow({ where: { id: candidate.id } });
-    sandboxId = result.sandboxId;
-    if (!ready || !sandboxId)
-      throw new HttpError(
-        503,
-        "Fresh sandbox provisioning failed. The previous workspace and recovery data were retained.",
-      );
-    await prisma.projectSession.delete({ where: { id: candidate.id } });
-    return { sandboxId, diffBaseCommit: result.diffBaseCommit };
-  } catch (error) {
-    if (sandboxId) await killSandbox(sandboxId);
-    await prisma.projectSession.delete({ where: { id: candidate.id } }).catch(() => undefined);
-    throw error;
+    const { sandboxId } = await prisma.projectSession.update({
+      where: { id: owner.id },
+      data: {
+        sandboxStatus: "error",
+        status: "stopped",
+        lastError: "Sandbox stopped. Reconnect to start a new one.",
+      },
+      select: { sandboxId: true },
+    });
+    cancelSandboxProvisioning(owner.id);
+    if (!stopAgentTurn(owner.id) && owner.status === "running") {
+      await requestLiveStop(owner.id).catch(() => undefined);
+    }
+    if (action !== "delete" && owner.sandboxStatus === "ready") await snapshotWorkspaceDiff(owner.id);
+    await stopSessionSandboxes(owner.id, sandboxId);
+    if (action === "delete") {
+      await prisma.projectSession.delete({ where: { id: owner.id } });
+    } else {
+      await prisma.projectSession.update({
+        where: { id: owner.id },
+        data: {
+          sandboxId: "",
+          status: "stopped",
+          sandboxStatus: "error",
+          archivedAt: action === "archive" ? new Date() : undefined,
+        },
+      });
+    }
+  } finally {
+    await unlock();
   }
 }
 
@@ -106,14 +107,7 @@ router.get("/api/sessions", async (req, res) => {
 
 router.post("/api/sessions/:id/archive", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  stopAgentTurn(owner.id);
-  cancelSandboxProvisioning(owner.id);
-  await snapshotWorkspaceDiff(owner.id);
-  await killSandbox(owner.sandboxId);
-  await prisma.projectSession.update({
-    where: { id: owner.id },
-    data: { archivedAt: new Date() },
-  });
+  await stopSandboxForSession(owner, "archive");
   return res.json({ ok: true });
 });
 
@@ -299,10 +293,6 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   }
   const sandboxAvailable = await checkSandboxAvailable(owner.sandboxId);
   if (sandboxAvailable && owner.sandboxStatus === "ready") {
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: { sandboxStatus: "ready" },
-    });
     return res.json({
       sandboxStatus: "ready",
       reattached: true,
@@ -322,57 +312,69 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
     (owner.status === "queued" &&
       owner.sandboxStatus === "ready" &&
       Date.now() - owner.updatedAt.getTime() > 30_000);
-  const unlock = await lockWorkspace(interrupted ? { ...owner, status: "interrupted" } : owner);
-  let replacementId = "";
-  let adopted = false;
+  if ((!interrupted && !["idle", "stopped", "failed", "interrupted"].includes(owner.status)) ||
+      !["ready", "error"].includes(owner.sandboxStatus)) {
+    throw new HttpError(409, "Wait for the session to be idle before replacing its sandbox.");
+  }
+  const unlock = await lockWorkspace(owner);
+  let candidateId: string | undefined;
   try {
     await snapshotWorkspaceDiff(owner.id);
-    const fresh = await createFreshSessionSandbox(owner);
-    replacementId = fresh.sandboxId;
-    await prisma.projectSession.update({
-      where: { id: owner.id },
-      data: {
-        sandboxId: replacementId,
-        sandboxStatus: "ready",
-        status: "idle",
-        diffBaseCommit: fresh.diffBaseCommit,
-        lastDiffFromReplacedSandbox: true,
-        lastError: null,
-      },
+    const { session: candidate, leaseId } = await createSessionWithSandbox(owner.project.userId, {
+      projectId: owner.projectId,
+      title: owner.title,
+      archivedAt: new Date(),
+      sandboxStatus: "creating",
+      status: "queued",
+      branch: owner.branch,
+      workspaceOperation: "replacement-provisioning",
+      workspaceOperationAt: new Date(),
     });
-    adopted = true;
+    candidateId = candidate.id;
+    const ready = await provisionSandbox(candidate.id, leaseId);
+    const fresh = await prisma.projectSession.findUniqueOrThrow({ where: { id: candidate.id } });
+    if (!ready || !fresh.sandboxId) {
+      throw new HttpError(503, "Fresh sandbox provisioning failed. Try reconnecting again.");
+    }
+    await prisma.$transaction(async (db) => {
+      await db.projectSession.update({
+        where: { id: owner.id },
+        data: {
+          sandboxId: fresh.sandboxId,
+          sandboxStatus: "ready",
+          status: "idle",
+          diffBaseCommit: fresh.diffBaseCommit,
+          lastDiffFromReplacedSandbox: true,
+          lastError: null,
+        },
+      });
+      await db.sandboxLease.update({ where: { id: leaseId }, data: { sessionId: owner.id } });
+      await db.projectSession.delete({ where: { id: candidate.id } });
+    });
+    candidateId = undefined;
     await killSandbox(owner.sandboxId);
     return res.json({ sandboxStatus: "ready", replaced: true });
   } finally {
-    if (replacementId && !adopted) await killSandbox(replacementId);
-    await unlock();
+    try {
+      if (candidateId) {
+        await stopSessionSandboxes(candidateId, "").catch((error) => console.error("Replacement cleanup failed", error));
+        await prisma.projectSession.deleteMany({ where: { id: candidateId } });
+      }
+    } finally {
+      await unlock();
+    }
   }
 });
 
 router.delete("/api/sessions/:id", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  stopAgentTurn(owner.id);
-  cancelSandboxProvisioning(owner.id);
-  await killSandbox(owner.sandboxId);
-  await prisma.projectSession.delete({ where: { id: owner.id } });
+  await stopSandboxForSession(owner, "delete");
   return res.json({ ok: true });
 });
 
 router.post("/api/sessions/:id/kill", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  stopAgentTurn(owner.id);
-  cancelSandboxProvisioning(owner.id);
-  await snapshotWorkspaceDiff(owner.id);
-  await killSandbox(owner.sandboxId);
-  await prisma.projectSession.update({
-    where: { id: owner.id },
-    data: {
-      sandboxId: "",
-      sandboxStatus: "error",
-      status: "stopped",
-      lastError: "Sandbox killed by user. Reconnect to start a new one.",
-    },
-  });
+  await stopSandboxForSession(owner, "stop");
   return res.json({ ok: true });
 });
 

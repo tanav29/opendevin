@@ -1,8 +1,12 @@
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
-import { currentUser } from "../lib/lib.ts";
+import { currentUser, HttpError, routeParam } from "../lib/lib.ts";
 import { env } from "../config.ts";
 import { githubRequest, githubTokenForUser } from "../lib/github.ts";
+import { accountPlan, MANAGED_MODEL, managedModelConfigured, managedModelId, SANDBOX_LIMITS } from "../lib/plans.ts";
+import { billingStatus } from "../lib/billing.ts";
+import { refreshSandboxLeases } from "../agent/sandbox-quota.ts";
+import { killSandbox } from "../agent/sandbox.ts";
 
 const router = Router();
 router.get("/api/settings", async (req, res) => {
@@ -25,8 +29,62 @@ router.put("/api/settings", async (req, res) => {
       .status(400)
       .json({ error: "Enter an OpenRouter model ID in provider/model format, or leave it blank." });
   }
+  if (model === MANAGED_MODEL) {
+    if ((await accountPlan(user.id)) !== "pro") throw new HttpError(403, "The managed model requires Pro.");
+    if (!managedModelConfigured) throw new HttpError(503, "The managed Pro model is awaiting setup.");
+  }
   await prisma.user.update({ where: { id: user.id }, data: { defaultModel: model } });
   return res.json({ defaultModel: model });
+});
+router.get("/api/settings/plan", async (req, res) => {
+  const { user } = await currentUser(req);
+  await refreshSandboxLeases(user.id);
+  const [plan, billing, leases] = await Promise.all([
+    accountPlan(user.id),
+    billingStatus(user.id),
+    prisma.sandboxLease.findMany({
+      where: { userId: user.id },
+      orderBy: { expiresAt: "desc" },
+      select: {
+        id: true,
+        sandboxId: true,
+        session: {
+          select: {
+            id: true, title: true, sandboxStatus: true, workspaceOperation: true,
+            project: { select: { repo: true } },
+          },
+        },
+      },
+    }),
+  ]);
+  res.set("Cache-Control", "private, no-store");
+  return res.json({
+    plan,
+    limits: SANDBOX_LIMITS,
+    billing,
+    managedModel: {
+      available: plan === "pro" && managedModelConfigured,
+      name: managedModelConfigured ? managedModelId : null,
+      value: MANAGED_MODEL,
+    },
+    sandboxes: leases.map(({ id, sandboxId, session }) => ({
+      id,
+      session: session && { id: session.id, title: session.title, project: session.project },
+      state: session?.sandboxStatus === "error" || !session ? "cleanup" :
+        session.sandboxStatus === "ready" ? "running" : "starting",
+      canStop: session ? session.workspaceOperation !== "replacement-provisioning" : Boolean(sandboxId),
+    })),
+  });
+});
+router.post("/api/settings/sandboxes/:id/stop", async (req, res) => {
+  const { user } = await currentUser(req);
+  const lease = await prisma.sandboxLease.findFirst({
+    where: { id: routeParam(req, "id"), userId: user.id, sessionId: null },
+    select: { sandboxId: true },
+  });
+  if (!lease?.sandboxId) throw new HttpError(404, "Sandbox not found.");
+  await killSandbox(lease.sandboxId);
+  return res.json({ ok: true });
 });
 router.get("/api/settings/usage", async (req, res) => {
   const { user } = await currentUser(req);

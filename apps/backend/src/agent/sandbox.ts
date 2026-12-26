@@ -1,19 +1,21 @@
-import { Sandbox } from "e2b";
+import {
+  AuthenticationError, InvalidArgumentError, NotEnoughSpaceError, RateLimitError,
+  Sandbox, SandboxError, SandboxNotFoundError, ServiceBusyError, TemplateError,
+} from "e2b";
 import { Effect, Either, Exit } from "effect";
 import { prisma } from "../db/prisma.ts";
 import { SANDBOX_TIMEOUT_MS, WORKSPACE_PATH } from "../config.ts";
 import { githubTokenForUser } from "../lib/github.ts";
 import { isRepoUrl, projectEnvVars, shellQuote } from "../lib/sanitize.ts";
-import { canTransition } from "../lib/lifecycle.ts";
 import { readWorkspaceHead } from "../lib/workspace.ts";
-import { runSandbox } from "../lib/lib.ts";
+import { HttpError, runSandbox } from "../lib/lib.ts";
 export { runSandbox, type SandboxResult } from "../lib/lib.ts";
 
 const activeProvisioning = new Set<string>();
 const canceledProvisioning = new Set<string>();
 
 export function cancelSandboxProvisioning(sessionId: string): void {
-  canceledProvisioning.add(sessionId);
+  if (activeProvisioning.has(sessionId)) canceledProvisioning.add(sessionId);
 }
 
 function provisioningCanceled(sessionId: string): boolean {
@@ -26,10 +28,25 @@ export async function killSandbox(sandboxId: string): Promise<void> {
   if (!sandboxId) return;
   healthChecks.delete(sandboxId);
   try {
-    await Sandbox.kill(sandboxId);
-  } catch {
-    // Best-effort: sandbox may already be gone or expired.
+    await Sandbox.kill(sandboxId, { requestTimeoutMs: 5_000 });
+  } catch (error) {
+    if (!(error instanceof SandboxNotFoundError)) {
+      throw new HttpError(502, "Could not stop the sandbox. Try again.");
+    }
   }
+  await prisma.sandboxLease.deleteMany({ where: { sandboxId } });
+}
+
+export async function stopSessionSandboxes(sessionId: string, currentSandboxId: string) {
+  // A claim racing with this delete either loses its reservation or owns cleanup.
+  await prisma.sandboxLease.deleteMany({ where: { sessionId, claimedAt: null } });
+  const leases = await prisma.sandboxLease.findMany({
+    where: { sessionId },
+    select: { sandboxId: true },
+  });
+  const ids = new Set(leases.map((lease) => lease.sandboxId));
+  ids.add(currentSandboxId);
+  await Promise.all([...ids].map((id) => id && killSandbox(id)));
 }
 
 export async function cloneRepo(
@@ -142,46 +159,51 @@ export async function ensureRipgrep(sandbox: Sandbox): Promise<void> {
   }
 }
 
-export async function provisionSandbox(sessionId: string): Promise<boolean> {
-  if (activeProvisioning.has(sessionId)) {
-    if (!canceledProvisioning.has(sessionId)) return false;
-    const deadline = Date.now() + 10_000;
-    while (activeProvisioning.has(sessionId) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    if (activeProvisioning.has(sessionId)) return false;
-  }
-  canceledProvisioning.delete(sessionId);
+export async function provisionSandbox(sessionId: string, leaseId: string): Promise<boolean> {
+  if (activeProvisioning.has(sessionId)) return false;
   activeProvisioning.add(sessionId);
   try {
-    return await provisionSandboxUnlocked(sessionId);
+    return await provisionSandboxUnlocked(sessionId, leaseId);
   } finally {
     activeProvisioning.delete(sessionId);
+    canceledProvisioning.delete(sessionId);
   }
 }
 
-async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
+const CREATE_REQUEST_TIMEOUT_MS = 30_000;
+
+async function provisionSandboxUnlocked(sessionId: string, leaseId: string): Promise<boolean> {
+  const now = new Date();
+  const claimed = await prisma.sandboxLease.updateMany({
+    where: { id: leaseId, sessionId, claimedAt: null, expiresAt: { gt: now } },
+    data: {
+      claimedAt: now,
+      expiresAt: new Date(now.getTime() + SANDBOX_TIMEOUT_MS + CREATE_REQUEST_TIMEOUT_MS),
+    },
+  });
+  if (!claimed.count) return false;
   const existing = await prisma.projectSession.findUnique({
     where: { id: sessionId },
     include: { project: true },
   });
-  if (!existing) return false;
-  if (!canTransition("provisioning", existing.sandboxStatus, "creating"))
+  if (existing?.sandboxStatus !== "creating" || existing.status !== "queued" || provisioningCanceled(sessionId)) {
+    await prisma.sandboxLease.deleteMany({ where: { id: leaseId } });
     return false;
-
-  await prisma.projectSession.update({
-    where: { id: sessionId },
-    data: { sandboxStatus: "creating", status: "queued", lastError: null },
-  });
+  }
 
   const repo = existing.project.repo?.trim();
   let createdSandboxId: string | undefined;
+  let createAttempted = false;
   const create = Effect.tryPromise({
     try: async () => {
       if (!process.env.E2B_API_KEY) {
         throw new Error("E2B_API_KEY is not configured");
       }
-      const sandbox = await Sandbox.create({ timeoutMs: SANDBOX_TIMEOUT_MS });
+      createAttempted = true;
+      const sandbox = await Sandbox.create({
+        timeoutMs: SANDBOX_TIMEOUT_MS,
+        requestTimeoutMs: CREATE_REQUEST_TIMEOUT_MS,
+      });
       createdSandboxId = sandbox.sandboxId;
       return sandbox;
     },
@@ -191,12 +213,18 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
     // A successful result transfers ownership to the persisted session.
     Exit.isSuccess(exit) && exit.value === true
       ? Effect.void
-      : Effect.promise(() => killSandbox(sandbox.sandboxId)),
+      : Effect.promise(() => killSandbox(sandbox.sandboxId).then(() =>
+          prisma.sandboxLease.deleteMany({ where: { id: leaseId, sandboxId: null } }),
+        ).catch((error) => {
+          console.error("Sandbox cleanup failed", { sessionId, error });
+        })),
   );
 
   const configure = async (sandbox: Sandbox): Promise<boolean> => {
-    if (provisioningCanceled(sessionId)) return false;
-    await ensureRipgrep(sandbox);
+    await prisma.sandboxLease.update({
+      where: { id: leaseId },
+      data: { sandboxId: sandbox.sandboxId },
+    });
     if (provisioningCanceled(sessionId)) return false;
     const published = await prisma.projectSession.updateMany({
       where: { id: sessionId, sandboxStatus: "creating", status: "queued" },
@@ -207,6 +235,8 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
       },
     });
     if (published.count !== 1 || provisioningCanceled(sessionId)) return false;
+    await ensureRipgrep(sandbox);
+    if (provisioningCanceled(sessionId)) return false;
 
     if (isRepoUrl(repo)) {
       try {
@@ -311,6 +341,14 @@ async function provisionSandboxUnlocked(sessionId: string): Promise<boolean> {
     ),
   );
   if (Either.isRight(result)) return result.right;
+  if (!createAttempted || result.left instanceof AuthenticationError ||
+      result.left instanceof InvalidArgumentError || result.left instanceof NotEnoughSpaceError ||
+      result.left instanceof RateLimitError || result.left instanceof TemplateError ||
+      result.left instanceof SandboxNotFoundError || result.left instanceof ServiceBusyError ||
+      (result.left instanceof SandboxError && result.left.statusCode !== undefined &&
+        result.left.statusCode >= 400 && result.left.statusCode < 500 && result.left.statusCode !== 408)) {
+    await prisma.sandboxLease.deleteMany({ where: { id: leaseId, sandboxId: null } });
+  }
   if (provisioningCanceled(sessionId)) return false;
 
   await prisma.projectSession.updateMany({

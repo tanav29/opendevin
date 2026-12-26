@@ -10,6 +10,7 @@ import {
   streamAgent,
   trimToolLog,
 } from "./agent.ts";
+import { resolveModel } from "../lib/models.ts";
 import { env, LIMITS } from "../config.ts";
 import {
   connectSandboxTools,
@@ -398,21 +399,6 @@ export async function runAgentTurn(
   });
 }
 
-export async function checkAgentModel(
-  sessionId: string,
-  model: string,
-): Promise<string | null> {
-  if (env.OPENROUTER_API_KEY || env.NODE_ENV === "test") return null;
-
-  const error =
-    "The agent could not start because OPENROUTER_API_KEY is not configured.";
-  await prisma.projectSession.update({
-    where: { id: sessionId },
-    data: { model, status: "failed", lastError: error },
-  });
-  return error;
-}
-
 // Run the opening prompt after provisioning, before a chat stream connects.
 export async function runInitialTurn(sessionId: string): Promise<void> {
   await withAgentTurn(sessionId, "initial", async ({ controller, reply }) => {
@@ -421,11 +407,11 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
         where: { id: sessionId },
         include: { project: true },
       });
-      if (!session || session.sandboxStatus !== "ready") return;
+      if (!session || session.archivedAt || session.sandboxStatus !== "ready") return;
       if (session.hasAssistant) return;
 
       const modelId = session.model || env.MODEL;
-      if (await checkAgentModel(sessionId, modelId)) return;
+      const model = await resolveModel(session.project.userId, modelId);
       if (!session.model) {
         await prisma.projectSession.update({
           where: { id: sessionId },
@@ -474,6 +460,7 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
         {
           repo: session.project.repo,
           branch: session.branch,
+          model,
           modelHistory,
           tools,
           projectInstructions,

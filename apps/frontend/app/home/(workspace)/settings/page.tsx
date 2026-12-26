@@ -2,6 +2,7 @@
 
 import { IconSettings, IconLogout, IconArrowLeft, IconBrandGithub } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -15,6 +16,9 @@ import { ExpandedSettings } from "@/components/expanded-settings";
 
 export default function Settings() {
   const auth = useSession();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const status = mounted ? auth.status : "checking";
   const me = auth.data;
   const signOut = useMutation({
     mutationFn: () => api("/api/auth/sign-out", { method: "POST" }),
@@ -44,7 +48,7 @@ export default function Settings() {
       <PageContainer size="sm" className="py-8">
         <Card>
           <CardContent className="flex items-center gap-3 p-4">
-            {auth.status === "unavailable" ? (
+            {status === "unavailable" ? (
               <ApiErrorState
                 error={auth.error}
                 title="Session unavailable"
@@ -53,7 +57,7 @@ export default function Settings() {
                 compact
                 className="w-full"
               />
-            ) : auth.status === "signed-out" ? (
+            ) : status === "signed-out" ? (
               <div className="flex w-full items-center justify-between gap-3 text-sm">
                 <span className="text-muted-foreground">You are signed out.</span>
                 <Link
@@ -63,7 +67,7 @@ export default function Settings() {
                   Sign in
                 </Link>
               </div>
-            ) : auth.status === "signed-in" && me ? (
+            ) : status === "signed-in" && me ? (
               <>
                 {avatar ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -109,7 +113,7 @@ export default function Settings() {
             )}
           </CardContent>
         </Card>
-        {auth.status === "signed-in" && me && <ExpandedSettings userId={me.user.id} />}
+        {status === "signed-in" && me && <ExpandedSettings userId={me.user.id} />}
       </PageContainer>
     </PageShell>
   );
