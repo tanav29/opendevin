@@ -547,7 +547,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
     return (
       <main className="relative flex min-h-screen items-center justify-center bg-background p-6">
         <div className="absolute left-3 top-3">
-          <SidebarTrigger className="md:hidden" />
+          <SidebarTrigger />
         </div>
         <div className="w-full max-w-md space-y-4">
           <ApiErrorState
@@ -578,7 +578,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
     <main className="flex h-screen w-full min-w-0 flex-col bg-background">
       <header className="z-10 flex h-12 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <SidebarTrigger className="md:hidden" />
+          <SidebarTrigger />
           <Button
             variant="ghost"
             size="icon-sm"
