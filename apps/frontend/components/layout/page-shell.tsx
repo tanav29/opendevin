@@ -15,7 +15,7 @@ import {
 
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
-import { Button } from "../ui/button"
+import { Button } from "../ui/button";
 
 const PageTitleContext = createContext<Dispatch<
   SetStateAction<{ title: string; path: string } | null>

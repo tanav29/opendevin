@@ -404,8 +404,8 @@ export default function TaskForm({
             }}
           >
             <SelectTrigger className="h-8 bg-transparent w-auto max-w-44 border-0 text-sm bg-transparent!">
-                <CircleDot className="size-4 shrink-0 text-muted-foreground" />
-                <SelectValue placeholder="Attach Issue" />
+              <CircleDot className="size-4 shrink-0 text-muted-foreground" />
+              <SelectValue placeholder="Attach Issue" />
             </SelectTrigger>
             <SelectContent>
               <div onKeyDown={(e) => e.stopPropagation()}>

@@ -92,42 +92,44 @@ function SessionRow({
 
   return (
     <SidebarMenuItem hidden={!session.archivedAt && pendingArchives.length > 0}>
-        <Link href={`/home/s/${session.id}`} onNavigate={onNavigate}
-          aria-current={active ? "page" : undefined}
-          aria-describedby={tooltipId}
-          className="flex min-w-0 flex-col gap-1 rounded-md px-2.5 py-2.5 text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset aria-[current=page]:bg-sidebar-accent"
-        >
-          <span className="flex min-w-0 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="flex size-4 shrink-0 items-center justify-center rounded bg-warning-muted text-[6px] font-bold uppercase text-warning"
-              >
-                {project.slice(0, 2)}
-              </span>
-              <span className="truncate">{project}</span>
-            </span>
+      <Link
+        href={`/home/s/${session.id}`}
+        onNavigate={onNavigate}
+        aria-current={active ? "page" : undefined}
+        aria-describedby={tooltipId}
+        className="flex min-w-0 flex-col gap-1 rounded-md px-2.5 py-2.5 text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset aria-[current=page]:bg-sidebar-accent"
+      >
+        <span className="flex min-w-0 items-center justify-between gap-2 text-xs leading-4 text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-2">
             <span
-              className={
-                session.archivedAt
-                  ? "shrink-0"
-                  : "shrink-0 group-hover/menu-item:invisible group-focus-within/menu-item:invisible max-md:invisible"
-              }
+              aria-hidden="true"
+              className="flex size-4 shrink-0 items-center justify-center rounded bg-warning-muted text-[6px] font-bold uppercase text-warning"
             >
-              {timeAgo(session.createdAt)}
+              {project.slice(0, 2)}
             </span>
+            <span className="truncate">{project}</span>
           </span>
-          <span className="truncate text-md font-medium mt-1 capitalize">{title}</span>
-          <span className="flex min-w-0 items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <span className="truncate">{branch}</span>
-            </span>
-            <span
-              data-status={status}
-              className="flex shrink-0 items-center gap-1.5 text-muted-foreground data-[status=error]:text-danger data-[status=interrupted]:text-warning data-[status=queued]:text-warning data-[status=running]:text-success"
-            >
-              {sessionStatusLabel(status)}
-            </span>
+          <span
+            className={
+              session.archivedAt
+                ? "shrink-0"
+                : "shrink-0 group-hover/menu-item:invisible group-focus-within/menu-item:invisible max-md:invisible"
+            }
+          >
+            {timeAgo(session.createdAt)}
+          </span>
+        </span>
+        <span className="truncate text-md font-medium mt-1 capitalize">{title}</span>
+        <span className="flex min-w-0 items-center justify-between gap-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <span className="truncate">{branch}</span>
+          </span>
+          <span
+            data-status={status}
+            className="flex shrink-0 items-center gap-1.5 text-muted-foreground data-[status=error]:text-danger data-[status=interrupted]:text-warning data-[status=queued]:text-warning data-[status=running]:text-success"
+          >
+            {sessionStatusLabel(status)}
+          </span>
         </span>
 
         {!session.archivedAt && (
