@@ -1,32 +1,63 @@
 import { Router } from "express";
 import { prisma } from "../db/prisma.ts";
-import { currentUser } from "../lib/lib.ts";
-import { env } from "../config.ts";
+import { currentUser, HttpError, routeParam } from "../lib/lib.ts";
 import { githubRequest, githubTokenForUser } from "../lib/github.ts";
+import { beginChatgptConnection, finishChatgptConnection } from "../lib/chatgpt-provider.ts";
+import {
+  addCompatibleProvider,
+  getChatgptModelChoices,
+  getProviderSettings,
+  removeProvider,
+  saveDefaultProvider,
+} from "../lib/providers.ts";
+import { z } from "zod";
 
 const router = Router();
-router.get("/api/settings", async (req, res) => {
-  const { user } = await currentUser(req);
-  const settings = await prisma.user.findUniqueOrThrow({
-    where: { id: user.id },
-    select: { defaultModel: true },
-  });
-  res.json({ defaultModel: settings.defaultModel, systemModel: env.MODEL });
+const providerChoice = z.object({
+  providerId: z.string().min(1).max(200),
+  model: z.string().min(1).max(200).optional(),
 });
-router.put("/api/settings", async (req, res) => {
+
+router.get("/api/settings/providers", async (req, res) => {
   const { user } = await currentUser(req);
-  const model = req.body?.defaultModel;
-  if (
-    typeof model !== "string" ||
-    (model !== "" && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\/[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(model)) ||
-    model.length > 200
-  ) {
-    return res
-      .status(400)
-      .json({ error: "Enter an OpenRouter model ID in provider/model format, or leave it blank." });
-  }
-  await prisma.user.update({ where: { id: user.id }, data: { defaultModel: model } });
-  return res.json({ defaultModel: model });
+  res.set("Cache-Control", "no-store").json(await getProviderSettings(user.id));
+});
+router.put("/api/settings/providers/default", async (req, res) => {
+  const { user } = await currentUser(req);
+  const result = providerChoice.safeParse(req.body);
+  if (!result.success) throw new HttpError(400, "Choose a provider and model.");
+  res.json(await saveDefaultProvider(user.id, result.data.providerId, result.data.model));
+});
+router.post("/api/settings/providers", async (req, res) => {
+  const { user } = await currentUser(req);
+  res.status(201).json(await addCompatibleProvider(user.id, req.body));
+});
+router.get("/api/settings/providers/:id/models", async (req, res) => {
+  const { user } = await currentUser(req);
+  res
+    .set("Cache-Control", "no-store")
+    .json(await getChatgptModelChoices(user.id, routeParam(req, "id")));
+});
+router.delete("/api/settings/providers/:id", async (req, res) => {
+  const { user } = await currentUser(req);
+  res.json(await removeProvider(user.id, routeParam(req, "id")));
+});
+router.post("/api/settings/providers/chatgpt/start", async (req, res) => {
+  const { user, session } = await currentUser(req);
+  const providerId = z.string().max(200).default("").safeParse(req.body?.providerId);
+  if (!providerId.success) throw new HttpError(400, "Invalid ChatGPT connection.");
+  const url = await beginChatgptConnection(
+    user.id,
+    session.id,
+    req.get("Origin") ?? "",
+    providerId.data,
+  );
+  res.set("Cache-Control", "no-store").json({ url });
+});
+router.get("/api/settings/providers/chatgpt/callback", async (req, res) => {
+  res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  const { user, session } = await currentUser(req);
+  res.redirect(303, await finishChatgptConnection(user.id, session.id, req.query));
 });
 router.get("/api/settings/usage", async (req, res) => {
   const { user } = await currentUser(req);

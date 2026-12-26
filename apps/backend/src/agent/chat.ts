@@ -10,7 +10,8 @@ import {
   streamAgent,
   trimToolLog,
 } from "./agent.ts";
-import { env, LIMITS } from "../config.ts";
+import { LIMITS } from "../config.ts";
+import { resolveSessionModel, safeProviderError, sessionModelId } from "../lib/providers.ts";
 import {
   connectSandboxTools,
   planSchema,
@@ -299,7 +300,7 @@ async function drainAgentStream(
         write(marker);
       }
     } else if (p.type === "error") {
-      throw p.error;
+      throw safeProviderError(p.error);
     } else if (p.type === "abort") {
       throw new DOMException("The agent run was stopped.", "AbortError");
     }
@@ -363,6 +364,7 @@ export async function runAgentTurn(
   }
   controller.signal.throwIfAborted();
   const result = streamAgent({ ...opts, abortSignal: controller.signal });
+  const redactions = opts.provider.credential ? [...secrets, opts.provider.credential] : secrets;
   const recordActivity = recordCommandActivity(sessionId, controller, reply);
   const turn = await drainAgentStream(
     result,
@@ -370,7 +372,7 @@ export async function runAgentTurn(
       reply.append(delta);
       onText?.(delta);
     },
-    secrets,
+    redactions,
     (activity) => {
       recordActivity(activity);
       onTool?.(activity);
@@ -386,7 +388,7 @@ export async function runAgentTurn(
   const toolLog = JSON.stringify(
     sanitizeToolHistory(
       trimToolLog([...opts.modelHistory, ...turn.messages]),
-      secrets,
+      redactions,
     ),
   );
   await snapshotWorkspaceDiff(sessionId);
@@ -396,21 +398,6 @@ export async function runAgentTurn(
     messages.push(chatMessage(sessionId, "assistant", content, reply.id));
     return { status: "idle", toolLog, ...turnExtras(turn.planJson, turn.usage) };
   });
-}
-
-export async function checkAgentModel(
-  sessionId: string,
-  model: string,
-): Promise<string | null> {
-  if (env.OPENROUTER_API_KEY || env.NODE_ENV === "test") return null;
-
-  const error =
-    "The agent could not start because OPENROUTER_API_KEY is not configured.";
-  await prisma.projectSession.update({
-    where: { id: sessionId },
-    data: { model, status: "failed", lastError: error },
-  });
-  return error;
 }
 
 // Run the opening prompt after provisioning, before a chat stream connects.
@@ -424,8 +411,8 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
       if (!session || session.sandboxStatus !== "ready") return;
       if (session.hasAssistant) return;
 
-      const modelId = session.model || env.MODEL;
-      if (await checkAgentModel(sessionId, modelId)) return;
+      const modelId = sessionModelId(session.providerId, session.model);
+      const provider = await resolveSessionModel(session.project.userId, session.providerId, modelId);
       if (!session.model) {
         await prisma.projectSession.update({
           where: { id: sessionId },
@@ -472,6 +459,7 @@ export async function runInitialTurn(sessionId: string): Promise<void> {
 
       await runAgentTurn(
         {
+          provider,
           repo: session.project.repo,
           branch: session.branch,
           modelHistory,
@@ -491,6 +479,7 @@ export async function failAgentTurn(
   error: unknown,
   signal?: AbortSignal,
 ): Promise<string> {
+  error = safeProviderError(error);
   const stopped =
     signal?.aborted || (error instanceof Error && error.name === "AbortError");
   if (!stopped) console.error("Agent turn failed", error);

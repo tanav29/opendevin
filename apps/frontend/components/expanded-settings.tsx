@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { ProviderSettingsCard } from "@/components/provider-settings";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -14,11 +14,6 @@ import {
 } from "@/components/session-notifications";
 
 export function ExpandedSettings({ userId }: { userId: string }) {
-  const settings = useQuery({
-    queryKey: ["settings", userId],
-    queryFn: () => api<{ defaultModel: string; systemModel: string }>("/api/settings"),
-    retry: false,
-  });
   const usage = useQuery({
     queryKey: ["usage", userId],
     queryFn: () =>
@@ -33,21 +28,13 @@ export function ExpandedSettings({ userId }: { userId: string }) {
       api<{ status: "connected" | "disconnected" | "unknown" }>("/api/settings/github"),
     retry: false,
   });
-  const [model, setModel] = useState("");
   const [prefs, setPrefs] = useState<NotificationPrefs>({ completed: false, failed: false });
   const [permission, setPermission] = useState("unavailable");
   const [storageError, setStorageError] = useState(false);
   useEffect(() => {
-    if (settings.data) setModel(settings.data.defaultModel);
-  }, [settings.data]);
-  useEffect(() => {
     setPrefs(readNotificationPrefs(userId));
     setPermission("Notification" in window ? Notification.permission : "unavailable");
   }, [userId]);
-  const save = useMutation({
-    mutationFn: () =>
-      api("/api/settings", { method: "PUT", body: JSON.stringify({ defaultModel: model.trim() }) }),
-  });
   const reconnect = useMutation({
     mutationFn: () =>
       api<{ url?: string }>("/api/auth/sign-in/social", {
@@ -73,62 +60,7 @@ export function ExpandedSettings({ userId }: { userId: string }) {
   }
   return (
     <div className="mt-4 space-y-4">
-      <Card>
-        <CardHeader>
-          <CardTitle>Model default</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            Used for new sessions. Existing sessions keep their model. Leave blank to use the server
-            default{settings.data ? ` (${settings.data.systemModel})` : ""}.
-          </p>
-          {settings.isError ? (
-            <p role="alert" className="text-sm">
-              Could not load settings.{" "}
-              <button className="underline" onClick={() => void settings.refetch()}>
-                Retry
-              </button>
-            </p>
-          ) : settings.isPending ? (
-            <p className="text-sm">Loading…</p>
-          ) : (
-            <form
-              className="space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                save.mutate();
-              }}
-            >
-              <label htmlFor="default-model" className="text-sm font-medium">
-                OpenRouter model ID
-              </label>
-              <Input
-                id="default-model"
-                value={model}
-                onChange={(e) => {
-                  setModel(e.target.value);
-                  save.reset();
-                }}
-                placeholder="provider/model"
-                maxLength={200}
-              />
-              <Button type="submit" size="sm" disabled={save.isPending}>
-                Save model
-              </Button>
-              {save.isError && (
-                <p role="alert" className="text-sm text-destructive">
-                  {save.error.message}
-                </p>
-              )}
-              {save.isSuccess && (
-                <p role="status" className="text-sm">
-                  Model default saved.
-                </p>
-              )}
-            </form>
-          )}
-        </CardContent>
-      </Card>
+      <ProviderSettingsCard userId={userId} />
       <Card>
         <CardHeader>
           <CardTitle>Notifications</CardTitle>

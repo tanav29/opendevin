@@ -9,17 +9,38 @@ datasource db {
 }
 
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  image         String?
-  defaultModel  String    @default("")
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  projects      Project[]
+  id                String          @id
+  name              String
+  email             String          @unique
+  emailVerified     Boolean         @default(false)
+  image             String?
+  defaultModel      String          @default("")
+  defaultProviderId String          @default("")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  sessions          Session[]
+  accounts          Account[]
+  projects          Project[]
+  modelProviders    ModelProvider[]
+}
+
+model ModelProvider {
+  id                   String    @id @default(cuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind                 String
+  name                 String
+  model                String
+  baseUrl              String?
+  credential           String?
+  refreshToken         String?
+  accessTokenExpiresAt DateTime?
+  refreshAfter         DateTime?
+  oauthClientId        String?
+  oauthSubject         String?
+  oauthEmail           String?
+
+  @@index([userId])
 }
 
 model Session {
@@ -92,6 +113,7 @@ model ProjectSession {
   branch                      String    @default("")
   baseBranch                  String?
   model                       String    @default("")
+  providerId                  String    @default("")
   plan                        String    @default("[]")
   usage                       String    @default("{}")
   lastError                   String?

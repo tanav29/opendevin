@@ -8,13 +8,12 @@ import {
 } from "ai";
 import { redactToolOutput, truncateOutput } from "./tools.ts";
 import {
-  env,
-  model,
   LIMITS,
   TOOL_LOG_MAX_MESSAGES,
   WORKSPACE_PATH,
 } from "../config.ts";
 import { prisma } from "../db/prisma.ts";
+import type { SessionModel } from "../lib/providers.ts";
 
 export const AGENT_STOP = [stepCountIs(25), hasToolCall("ask_user")];
 
@@ -35,6 +34,7 @@ const EMULATED_TOOL_STAGES = [
 ];
 
 export function streamAgent<Tools extends ToolSet>(opts: {
+  provider: SessionModel;
   repo: string | null;
   branch: string;
   modelHistory: ModelMessage[];
@@ -44,19 +44,17 @@ export function streamAgent<Tools extends ToolSet>(opts: {
   abortSignal?: AbortSignal;
 }) {
   const resumesQuestion = opts.modelHistory.at(-1)?.role === "tool";
+  const instructions = buildSystemPrompt(opts.repo, opts.branch, opts.projectInstructions, opts.skills);
   return streamText({
-    model,
-    system: buildSystemPrompt(
-      opts.repo,
-      opts.branch,
-      opts.projectInstructions,
-      opts.skills,
-    ),
+    model: opts.provider.model,
+    ...(opts.provider.chatgpt
+      ? { providerOptions: { openai: { store: false, instructions } } }
+      : { system: instructions }),
     messages: opts.modelHistory,
     prepareStep: ({ messages, stepNumber }) => ({
       messages: compactToolContext(messages),
       activeTools:
-        env.NODE_ENV === "test"
+        opts.provider.emulated
           ? (resumesQuestion
               ? []
               : (EMULATED_TOOL_STAGES[stepNumber] ?? [])

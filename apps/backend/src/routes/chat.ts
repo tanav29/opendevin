@@ -5,7 +5,6 @@ import { prisma } from "../db/prisma.ts";
 import { chatMessage, updateMessageList } from "../db/message-list.ts";
 import {
   failAgentTurn,
-  checkAgentModel,
   runAgentTurn,
 } from "../agent/chat.ts";
 import { stopAgentTurn, withAgentTurn } from "../agent/turn.ts";
@@ -13,7 +12,7 @@ import {
   ensureSkillsIgnored,
   readWorkspaceHead,
 } from "../lib/workspace.ts";
-import { env, LIMITS, WORKSPACE_PATH } from "../config.ts";
+import { LIMITS, WORKSPACE_PATH } from "../config.ts";
 import {
   HttpError,
   ownedSession,
@@ -25,6 +24,7 @@ import { connectSandboxTools } from "../agent/tools.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import { answerQuestionnaire } from "../lib/questionnaire.ts";
 import { requestLiveStop } from "../lib/live-reply.ts";
+import { resolveSessionModel, sessionModelId } from "../lib/providers.ts";
 import z from "zod";
 
 const router = Router();
@@ -82,15 +82,12 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
     });
   }
 
-  const modelId = session.model || env.MODEL;
-  const modelError = await checkAgentModel(session.id, modelId);
-  if (modelError) {
-    return res.status(503).json({ error: modelError });
-  }
+  const modelId = sessionModelId(session.providerId, session.model);
   const turn = withAgentTurn(session.id, "chat", async ({ controller, reply }) => {
     const failTurn = (error: unknown) =>
       failAgentTurn(session.id, error, controller.signal);
     try {
+      const provider = await resolveSessionModel(session.project.userId, session.providerId, modelId);
       let modelHistory = await loadToolLog(session.id);
       // Save the prompt or questionnaire answer before connecting to the sandbox.
       await updateMessageList(session.id, (messages) => {
@@ -168,6 +165,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
             writer.write({ type: "text-start", id });
             await runAgentTurn(
               {
+                provider,
                 repo: session.project.repo,
                 branch: session.branch,
                 modelHistory,
@@ -188,8 +186,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
             writer.write({ type: "text-end", id });
             writer.write({ type: "finish" });
           } catch (error) {
-            await failTurn(error);
-            throw error;
+            throw new Error(await failTurn(error));
           } finally {
             agentSettled.resolve();
           }

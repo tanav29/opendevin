@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { ArrowUp, GitBranch, CircleDot, Loader2 } from "lucide-react";
 
@@ -19,6 +20,9 @@ import {
 import { api } from "@/lib/api";
 import { toast } from "sonner";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
+import { useSession } from "@/hooks/use-session";
+import { providerLabel, useProviders } from "@/hooks/use-providers";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 export type TaskFormProject = { id: string; repo: string };
 const EMPTY_SANDBOX = "__empty_sandbox__";
@@ -62,6 +66,12 @@ export default function TaskForm({
 }: Props) {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const auth = useSession();
+  const providerQuery = useProviders(auth.data?.user.id ?? "");
+  const [providerId, setProviderId] = useState<string>();
+  const providers = providerQuery.data?.providers ?? [];
+  const provider = providers.find((item) => item.id === providerId && item.available) ??
+    providers.find((item) => item.id === providerQuery.data?.defaultProviderId && item.available);
   const [repoSearch, setRepoSearch] = useState("");
   const [selectedRepo, setSelectedRepo] = useState<GithubRepo | null>(null);
   const [resolvedProjectId, setResolvedProjectId] = useState(
@@ -225,6 +235,7 @@ export default function TaskForm({
       !prompt.trim() ||
       !activeProjectId ||
       !branch.trim() ||
+      !provider ||
       creating ||
       submittedRef.current
     )
@@ -242,6 +253,7 @@ export default function TaskForm({
               ? `${prompt.trim()}\n\nRelated issue: ${issue.htmlUrl}`
               : prompt.trim(),
             branch: branch.trim(),
+            providerId: provider.id,
           }),
         },
       );
@@ -300,6 +312,27 @@ export default function TaskForm({
           </span>
         </span>
       </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs">
+        <NativeSelect
+          aria-label="Task provider" size="sm" className="max-w-60" value={provider?.id ?? ""}
+          title={provider?.model} disabled={creating || providerQuery.isPending || !providers.length}
+          onChange={(event) => setProviderId(event.target.value)}
+        >
+          {!provider && <NativeSelectOption value="">{providerQuery.isPending ? "Loading providers…" : "Choose provider"}</NativeSelectOption>}
+          {providers.map((item) => (
+            <NativeSelectOption key={item.id} value={item.id} disabled={!item.available}>
+              {providerLabel(item)}{item.available ? "" : " (unavailable)"}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <Link href="/home/settings#providers" className="text-muted-foreground underline">Manage providers</Link>
+        {providerQuery.isError && (
+          <button type="button" className="underline" onClick={() => void providerQuery.refetch()}>Retry loading providers</button>
+        )}
+      </div>
+      {provider?.kind === "chatgpt" && (
+        <p className="px-1 text-xs text-muted-foreground">Using ChatGPT plan · <a className="underline" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Manage usage</a></p>
+      )}
       <div className="relative">
         <Textarea
           value={prompt}
@@ -500,6 +533,7 @@ export default function TaskForm({
             resolving ||
             !prompt.trim() ||
             !activeProjectId ||
+            !provider ||
             !branch.trim()
           }
           size="icon-sm">

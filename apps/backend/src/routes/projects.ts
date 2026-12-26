@@ -7,7 +7,8 @@ import { chatMessage } from "../db/message-list.ts";
 import { randomUUID } from "node:crypto";
 import { runInitialTurn } from "../agent/chat.ts";
 import { stopAgentTurn } from "../agent/turn.ts";
-import { env, LIMITS } from "../config.ts";
+import { LIMITS } from "../config.ts";
+import { selectNewSessionProvider } from "../lib/providers.ts";
 import { githubRepoPath, githubRequest, githubTokenForUser } from "../lib/github.ts";
 import { currentUser, HttpError, ownedProject, routeParam, scheduleBackgroundTask } from "../lib/lib.ts";
 import { workspaceLocked } from "../lib/lifecycle.ts";
@@ -205,10 +206,11 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
   }
   const branch = sanitizeBranch(req.body?.branch);
   if (!branch) return res.status(400).json({ error: "A source branch is required." });
-  const settings = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { defaultModel: true },
-  });
+  const providerId: unknown = req.body?.providerId;
+  if (providerId !== undefined && (typeof providerId !== "string" || !providerId || providerId.length > 200)) {
+    return res.status(400).json({ error: "Choose a valid provider." });
+  }
+  const provider = await selectNewSessionProvider(user.id, providerId);
 
   const id = randomUUID();
   const messages = [chatMessage(id, "user", message)];
@@ -222,7 +224,7 @@ router.post("/api/projects/:projectId/sessions", async (req, res) => {
       sandboxStatus: "creating",
       branch,
       baseBranch: branch,
-      model: settings?.defaultModel || env.MODEL,
+      ...provider,
       toolLog: JSON.stringify([{ role: "user", content: message }]),
       messageList: messages,
       messageVersion: messages.length,

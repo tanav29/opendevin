@@ -1,13 +1,9 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import "dotenv/config";
 import { z } from "zod";
 
 const envSchema = z.object({
   DATABASE_URL: z.string(),
-  NODE_ENV: z
-    .enum(["development", "test", "production"])
-    .default("development"),
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   BETTER_AUTH_SECRET: z.string(),
   BETTER_AUTH_URL: z.string(),
   FRONTEND_ORIGINS: z.string(),
@@ -15,7 +11,13 @@ const envSchema = z.object({
   GITHUB_CLIENT_ID: z.string(),
   GITHUB_CLIENT_SECRET: z.string(),
   MODEL: z.string(),
-  OPENROUTER_API_KEY: z.string(),
+  OPENROUTER_API_KEY: z.string().default(""),
+  FREE_PROVIDER_BASE_URL: z.string().default(""),
+  FREE_PROVIDER_API_KEY: z.string().default(""),
+  FREE_PROVIDER_MODEL: z.string().default(""),
+  CHATGPT_CLIENT_ID: z.string().default(""),
+  CHATGPT_CLIENT_SECRET: z.string().default(""),
+  CHATGPT_LOCAL_HOST_ID: z.string().default(""),
   E2B_API_KEY: z.string(),
   EXA_API_KEY: z.string(),
 });
@@ -29,15 +31,7 @@ export const TOOL_LOG_MAX_MESSAGES = 60;
 export const DIFF_MAX_BYTES = 100_000;
 export const MAX_UNTRACKED_FILES = 100;
 
-export const model =
-  env.NODE_ENV == "test"
-    ? createOpenAI({
-        baseURL: "http://127.0.0.1:4000/v1",
-        apiKey: "test",
-      }).chat(env.MODEL)
-    : createOpenRouter({ apiKey: env.OPENROUTER_API_KEY }).chat(env.MODEL);
-
-export const frontendOrigins = env.FRONTEND_ORIGINS.split(", ");
+export const frontendOrigins = env.FRONTEND_ORIGINS.split(",").map((origin) => origin.trim());
 
 export const LIMITS = {
   messageChars: 20_000,

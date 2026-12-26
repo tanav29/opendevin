@@ -9,7 +9,7 @@ The project is intended for local development and experimentation. Agent actions
 - GitHub OAuth through Better Auth
 - Public and private GitHub repositories, and public repositories from other Git hosts
 - Projects, sessions, branch selection, and persisted chat history
-- Streaming AI agent responses through OpenRouter
+- Streaming AI agent responses through a shared provider, connected ChatGPT plans, or OpenAI-compatible APIs
 - E2B sandboxes with tools for reading, writing, searching, and running commands
 - An interactive terminal running in the session sandbox
 - File tree, diff review, file editing, and per-file revert
@@ -54,7 +54,7 @@ Important frontend directories:
 - Node.js 22 or newer
 - pnpm 11 (the root `package.json` pins pnpm 11.21.0; `corepack enable` is recommended)
 - A GitHub OAuth app
-- An OpenRouter API key
+- A shared model endpoint or a personal provider connection for agent requests
 - An E2B API key
 
 ## Environment configuration
@@ -73,7 +73,7 @@ REDIS_URL="redis://127.0.0.1:6379"
 BETTER_AUTH_SECRET="replace-with-a-long-random-secret"
 BETTER_AUTH_URL="http://localhost:3001"
 PORT="3001"
-FRONTEND_URL="http://localhost:3000"
+FRONTEND_ORIGINS="http://localhost:3000"
 
 GITHUB_CLIENT_ID="your-github-client-id"
 GITHUB_CLIENT_SECRET="your-github-client-secret"
@@ -83,9 +83,19 @@ OPENROUTER_API_KEY="your-openrouter-api-key"
 E2B_API_KEY="your-e2b-api-key"
 ```
 
-`MODEL` may be a full OpenRouter model ID such as `anthropic/claude-sonnet-4`; a model without a provider prefix is automatically treated as an OpenAI model. The backend currently reads `OPENROUTER_API_KEY` and does not use a separate `OPENAI_API_KEY`.
+### Providers
 
-The frontend API URL can be configured with `NEXT_PUBLIC_API_URL`; see `apps/frontend/.env.example`. Set `FRONTEND_URL` to the frontend origin for authentication and CORS. Optionally set `EXA_API_KEY` to enable agent web search.
+**Settings → Providers** is where users connect accounts, add personal providers, and set the default for new sessions. The task form also allows a provider override for each new session. A session stores its provider and model for later turns.
+
+The **Free** option uses the deployment's shared credentials. To configure a shared OpenAI-compatible endpoint, set `FREE_PROVIDER_BASE_URL`, `FREE_PROVIDER_MODEL`, and `FREE_PROVIDER_API_KEY` if required. For an OpenRouter deployment, `OPENROUTER_API_KEY` and `MODEL` also configure Free when `FREE_PROVIDER_BASE_URL` is empty. Use a free model ID or an endpoint whose usage the deployment covers.
+
+Users adding their own OpenAI-compatible provider enter a public HTTPS base URL, a Chat Completions model ID, and an API key if required. For OpenAI API key billing, use `https://api.openai.com/v1`.
+
+For hosted **Continue with ChatGPT**, set `CHATGPT_CLIENT_ID` to an OAuth client approved for ChatGPT plan usage. Set `CHATGPT_CLIENT_SECRET` for a confidential client using `client_secret_basic`. Register `/api/settings/providers/chatgpt/callback` on the `BETTER_AUTH_URL` origin as the exact callback URL. [OpenAI client registration](https://developers.openai.com/siwc/request-client-id)
+
+For local open-source sign-in, set `CHATGPT_LOCAL_HOST_ID` to a stable `urn:uuid:<UUID>` value and leave `CHATGPT_CLIENT_ID` empty. Use `http://127.0.0.1` for both `BETTER_AUTH_URL` and the frontend origin, with their respective ports. Set `NEXT_PUBLIC_API_URL` to the same backend address and open the frontend at `127.0.0.1`. A user needs an eligible ChatGPT plan for inference. [OpenAI local sign-in guide](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+
+The frontend API URL can be configured with `NEXT_PUBLIC_API_URL` as shown in `apps/frontend/.env.example`. Set `FRONTEND_ORIGINS` to the frontend origin for authentication and CORS. Set `EXA_API_KEY` to enable agent web search.
 
 Set `REDIS_URL` to the same Redis instance on each backend to recover in-progress replies after a reload. Completed replies are saved to PostgreSQL. A connected chat can still stream if Redis is unconfigured or unavailable.
 
@@ -93,10 +103,10 @@ Do not commit either environment file.
 
 ## Test chat with Emulate
 
-Set `TESTING=true` in `apps/backend/.env`, then run this command from the repository root and restart the backend.
+Set `NODE_ENV=test` in `apps/backend/.env`, then run this command and restart the backend.
 
 ```bash
-pnpm dlx emulate@0.15.0 start --service ai --port 4014 --seed emulate.config.yaml
+pnpm --filter @opendevin/backend emulate
 ```
 
 Chat inference uses Emulate without an OpenRouter key. Sign in and start a blank workspace to test the real session UI and sandbox tools. A regular prompt streams a randomized Markdown summary, plan updates, live command output, successful and failed tools, a downloadable report, and follow-up suggestions. The file tools write sample files under `.opendevin-emulate/` in the workspace. Web search uses `EXA_API_KEY` if configured.
@@ -126,7 +136,7 @@ pnpm dev
 
 Open [http://localhost:3000](http://localhost:3000). Check the backend at [http://localhost:3001/api/health](http://localhost:3001/api/health); it should return `{ "ok": true }`.
 
-The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. The latest migration backfills transcript status from existing session JSON and adds session-list indexes. Deploy it with the matching backend version. Prisma Client is generated automatically by the backend build, or explicitly with:
+The database command applies migrations to the PostgreSQL database specified by `DATABASE_URL`. Deploy the provider migration with the matching backend version. Prisma Client is generated automatically by the backend build, or explicitly with this command.
 
 ```bash
 pnpm --filter @opendevin/backend db:generate

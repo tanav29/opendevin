@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db/prisma.ts";
 import { listSessions } from "../db/session-pages.ts";
 import { readMessageList } from "../db/message-list.ts";
-import { env, WORKSPACE_PATH } from "../config.ts";
+import { WORKSPACE_PATH } from "../config.ts";
+import { sessionModelId } from "../lib/providers.ts";
 import { currentUser, HttpError, ownedSession, routeParam } from "../lib/lib.ts";
 import { cancelSandboxProvisioning, checkSandboxAvailable, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
 import { activeTurns, stopAgentTurn } from "../agent/turn.ts";
@@ -153,7 +154,7 @@ async function readSessionStatus(id: string, userId: string) {
     where: { id, project: { userId } },
     select: {
       id: true, sandboxId: true, sandboxStatus: true, status: true, updatedAt: true,
-      branch: true, createdAt: true, model: true, plan: true, usage: true, lastError: true,
+      branch: true, createdAt: true, model: true, providerId: true, plan: true, usage: true, lastError: true,
       hasAssistant: true, messageVersion: true,
       project: { select: { repo: true, devCommand: true, devPort: true } },
     },
@@ -214,7 +215,7 @@ async function readSessionStatus(id: string, userId: string) {
     repo: owner.project.repo,
     branch: owner.branch,
     createdAt: owner.createdAt,
-    model: owner.model || env.MODEL,
+    model: sessionModelId(owner.providerId, owner.model),
     plan,
     usage,
     devCommand: owner.project.devCommand ?? "",
