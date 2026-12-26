@@ -21,7 +21,6 @@ import {
   workspaceLocked,
   workspaceOperations,
 } from "../lib/lifecycle.ts";
-import { readLiveReply, requestLiveStop } from "../lib/live-reply.ts";
 import { snapshotWorkspaceDiff } from "../lib/workspace.ts";
 
 const router = Router();
@@ -81,9 +80,7 @@ async function stopSandboxForSession(
       select: { sandboxId: true },
     });
     cancelSandboxProvisioning(owner.id);
-    if (!stopAgentTurn(owner.id) && owner.status === "running") {
-      await requestLiveStop(owner.id).catch(() => undefined);
-    }
+    stopAgentTurn(owner.id);
     if (action !== "delete" && owner.sandboxStatus === "ready")
       await snapshotWorkspaceDiff(owner.id);
     await stopSessionSandboxes(owner.id, sandboxId);
@@ -194,13 +191,10 @@ async function readSessionStatus(id: string, userId: string) {
     if (!owner) throw new HttpError(404, "Session not found");
   }
   const sandboxId = owner.sandboxId;
-  let [sandboxAvailable, liveReply] = await Promise.all([
-    checkSandboxAvailable(sandboxId, { cached: true }),
-    owner.status === "running" ? readLiveReply(owner.id) : null,
-  ]);
+  let sandboxAvailable = await checkSandboxAvailable(sandboxId, { cached: true });
   const activeTurn = activeTurns.get(owner.id);
-  if (owner.status === "running" && !activeTurn && !liveReply) {
-    // A completed turn can remove its live reply between the two reads.
+  if (owner.status === "running" && !activeTurn) {
+    // A turn can finish between the status and active-turn reads.
     const current = await query();
     if (!current) throw new HttpError(404, "Session not found");
     owner = current;
@@ -216,8 +210,8 @@ async function readSessionStatus(id: string, userId: string) {
     sandboxStatus: owner.sandboxStatus,
     sandboxAvailable,
     status: staleQueued ? "running" : owner.status,
-    activeTurn: Boolean(activeTurn || liveReply),
-    turnKind: activeTurn?.kind ?? liveReply?.kind ?? null,
+    activeTurn: Boolean(activeTurn),
+    turnKind: activeTurn?.kind ?? null,
     hasAssistant: owner.hasAssistant,
   });
   let plan: { title: string; status: string }[] = [];
@@ -241,7 +235,6 @@ async function readSessionStatus(id: string, userId: string) {
     lastError: owner.lastError,
     status: owner.status,
     lifecycle,
-    liveReply,
     messageVersion: owner.messageVersion,
     commands: activeTurn ? [...activeTurn.commands.values()] : [],
     repo: owner.project.repo,
@@ -286,7 +279,7 @@ router.get("/api/sessions/:id/events", async (req, res) => {
   });
   if (existing) return;
 
-  // Share samples across tabs while still observing Redis-backed turns on other replicas.
+  // Share status samples across tabs.
   let lastHeartbeat = Date.now();
   async function sample() {
     if (!clients.size) return;
@@ -321,10 +314,7 @@ router.post("/api/sessions/:id/reconnect", async (req, res) => {
   if (owner.archivedAt) {
     return res.status(409).json({ error: "Archived sessions cannot be reconnected." });
   }
-  if (
-    activeTurns.has(owner.id) ||
-    (owner.status === "running" && (await readLiveReply(owner.id)))
-  ) {
+  if (activeTurns.has(owner.id)) {
     return res.status(409).json({
       code: "agent_busy",
       error: "Stop the active agent turn before reconnecting the sandbox.",

@@ -67,7 +67,6 @@ Set these values in `apps/backend/.env`:
 
 ```dotenv
 DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require"
-REDIS_URL="redis://127.0.0.1:6379"
 BETTER_AUTH_SECRET="replace-with-a-long-random-secret"
 BETTER_AUTH_URL="http://localhost:3001"
 PORT="3001"
@@ -85,7 +84,7 @@ E2B_API_KEY="your-e2b-api-key"
 
 The frontend uses `http://localhost:3001` by default. Set `NEXT_PUBLIC_API_URL` in `apps/frontend/.env` or in the build environment when deploying to a different API URL. Next.js embeds the URL at build time. Set `FRONTEND_ORIGINS` to the allowed frontend origins for authentication and CORS. Separate multiple origins with commas and list the primary origin first. Optionally set `EXA_API_KEY` to enable agent web search.
 
-Set `REDIS_URL` to the same Redis instance on each backend to recover in-progress replies after a reload. Completed replies are saved to PostgreSQL. A connected chat can still stream if Redis is unconfigured or unavailable.
+Completed replies are saved to PostgreSQL. If you reload during a reply, the completed response appears when the turn finishes.
 
 Do not commit either environment file.
 
@@ -159,7 +158,6 @@ pnpm --filter @opendevin/backend db:reset    # Reset the development database
 pnpm --filter @opendevin/backend exec prisma studio
 ```
 
-Set `TEST_REDIS_URL` to run the Redis integration tests against a development Redis instance.
 
 ## Typical workflow
 

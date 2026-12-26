@@ -23,7 +23,6 @@
     "@openrouter/ai-sdk-provider": "^1.5.4",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
-    "@redis/client": "^6.4.0",
     "@vercel/functions": "^3.10.3",
     "ai": "^5.0.264",
     "better-auth": "^1.7.5",

@@ -14,7 +14,7 @@ export function chatMessage(
   sessionId: string,
   role: ChatMessage["role"],
   content: string,
-  id = randomUUID(),
+  id: string = randomUUID(),
 ): ChatMessage {
   return { id, sessionId, role, content, createdAt: new Date().toISOString() };
 }

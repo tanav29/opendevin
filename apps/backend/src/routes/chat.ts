@@ -12,7 +12,6 @@ import { loadToolLog, parseSkillsBlock } from "../agent/agent.ts";
 import { connectSandboxTools } from "../agent/tools.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
 import { answerQuestionnaire } from "../lib/questionnaire.ts";
-import { requestLiveStop } from "../lib/live-reply.ts";
 import { resolveModel } from "../lib/models.ts";
 import z from "zod";
 
@@ -20,6 +19,7 @@ const router = Router();
 
 const chatRequestSchema = z.object({
   message: z.string().trim().min(1).max(LIMITS.messageChars),
+  messageId: z.string().min(1).max(128).optional(),
   questionAnswer: z
     .object({
       messageId: z.string().min(1),
@@ -45,7 +45,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
       error: invalidMessage ? "A message is required." : "A questionnaire message ID is required.",
     });
   }
-  const { message: prompt, questionAnswer } = parsed.data;
+  const { message: prompt, messageId, questionAnswer } = parsed.data;
   if (session.archivedAt) {
     return res.status(409).json({ error: "Archived sessions cannot run new agent turns." });
   }
@@ -87,7 +87,7 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
           modelHistory = answered.modelHistory;
           toolLog = JSON.stringify(modelHistory);
         } else {
-          messages.push(chatMessage(session.id, "user", prompt));
+          messages.push(chatMessage(session.id, "user", prompt, messageId));
           modelHistory.push({ role: "user", content: prompt });
         }
         return {
@@ -200,18 +200,14 @@ router.post("/api/sessions/:id/chat", async (req, res) => {
   if (result !== "ran") {
     return res.status(409).json({
       code: "agent_busy",
-      error:
-        result === "local-busy"
-          ? "An agent turn is already running, possibly in another tab. Stop it first."
-          : "An agent turn is already running in this session.",
+      error: "An agent turn is already running, possibly in another tab. Stop it first.",
     });
   }
 });
 
 router.post("/api/sessions/:id/stop", async (req, res) => {
   const owner = await ownedSession(req, routeParam(req, "id"));
-  const stopped =
-    stopAgentTurn(owner.id) || (owner.status === "running" && (await requestLiveStop(owner.id)));
+  const stopped = stopAgentTurn(owner.id);
   return res.json({ ok: true, stopped });
 });
 

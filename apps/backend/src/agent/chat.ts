@@ -19,16 +19,10 @@ import {
   questionnaireSchema,
 } from "../lib/questionnaire.ts";
 import { projectEnvVars } from "../lib/sanitize.ts";
-import type { LiveReplyWriter, ToolActivity } from "../lib/live-reply.ts";
-import { activeTurns, withAgentTurn } from "./turn.ts";
+import { activeTurns, withAgentTurn, type ToolActivity } from "./turn.ts";
 
-function recordCommandActivity(
-  sessionId: string,
-  controller: AbortController,
-  liveReply: LiveReplyWriter,
-) {
+function recordCommandActivity(sessionId: string, controller: AbortController) {
   return (activity: ToolActivity) => {
-    liveReply.recordTool(activity);
     if (activity.name !== "run_command") return;
     const turn = activeTurns.get(sessionId);
     if (turn?.controller !== controller) return;
@@ -315,7 +309,7 @@ export async function runAgentTurn(
   }: {
     sessionId: string;
     controller: AbortController;
-    reply: LiveReplyWriter;
+    reply: { id: string };
     secrets: string[];
   },
   onText?: (delta: string) => void,
@@ -327,13 +321,10 @@ export async function runAgentTurn(
   }
   controller.signal.throwIfAborted();
   const result = streamAgent({ ...opts, abortSignal: controller.signal });
-  const recordActivity = recordCommandActivity(sessionId, controller, reply);
+  const recordActivity = recordCommandActivity(sessionId, controller);
   const turn = await drainAgentStream(
     result,
-    (delta) => {
-      reply.append(delta);
-      onText?.(delta);
-    },
+    (delta) => onText?.(delta),
     secrets,
     (activity) => {
       recordActivity(activity);

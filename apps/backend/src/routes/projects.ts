@@ -21,7 +21,6 @@ import { isRepoUrl, parseGitHubRepo, sanitizeBranch } from "../lib/sanitize.ts";
 import { cancelSandboxProvisioning, killSandbox, provisionSandbox } from "../agent/sandbox.ts";
 import { createSessionWithSandbox } from "../agent/sandbox-quota.ts";
 import { lockAccount } from "../lib/plans.ts";
-import { requestLiveStop } from "../lib/live-reply.ts";
 import { redactToolOutput } from "../agent/tools.ts";
 
 const router = Router();
@@ -109,17 +108,15 @@ router.delete("/api/projects/:id", async (req, res) => {
     return existing;
   });
   const sandboxIds = new Set<string>();
-  const stops = [];
   for (const session of sessions) {
-    if (!stopAgentTurn(session.id) && session.status === "running")
-      stops.push(requestLiveStop(session.id));
+    stopAgentTurn(session.id);
     cancelSandboxProvisioning(session.id);
     if (session.sandboxId) sandboxIds.add(session.sandboxId);
     for (const lease of session.sandboxLeases) {
       if (lease.sandboxId) sandboxIds.add(lease.sandboxId);
     }
   }
-  const cleanup = await Promise.allSettled([...stops, ...[...sandboxIds].map(killSandbox)]);
+  const cleanup = await Promise.allSettled([...sandboxIds].map(killSandbox));
   for (const result of cleanup) {
     if (result.status === "rejected")
       console.error("Deleted project sandbox cleanup failed", result.reason);

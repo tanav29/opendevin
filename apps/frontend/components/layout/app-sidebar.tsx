@@ -37,9 +37,8 @@ export function AppSidebar() {
     >
       <SidebarHeader className="gap-2.5 pt-3 group-data-[collapsible=icon]:px-2">
         <div className="flex items-center gap-1 group-data-[collapsible=icon]:flex-col">
-
-              <Code2 className="w-8" />
-            <span className="truncate">OpenDevin</span>
+          <Code2 className="w-8" />
+          <span className="truncate">OpenDevin</span>
           {/*<SidebarTrigger className="shrink-0 text-muted-foreground" />*/}
         </div>
 

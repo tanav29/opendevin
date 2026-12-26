@@ -55,6 +55,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Attachment01Icon } from "@hugeicons/core-free-icons";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
+import Link from "next/link";
 
 type MessagePage = Page<ChatMessage> & { version: number };
 
@@ -196,6 +197,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
         credentials: "include",
         prepareSendMessagesRequest: ({ messages: outgoing, body }) => ({
           body: {
+            messageId: outgoing.at(-1)?.id,
             message:
               outgoing
                 .at(-1)
@@ -534,23 +536,8 @@ function SessionView({ sessionId }: { sessionId: string }) {
   const chatDisabled = !ready || sending || agentBusy || reconnecting;
   const sessionNotFound = isNotFoundError(loadError);
   const latestMessage = messages.at(-1);
-  const cachedReply = status?.liveReply;
   const savedMessageIds = new Set(messages.map((message) => message.id));
   const visibleLiveMessages = liveMessages.filter((message) => !savedMessageIds.has(message.id));
-  if (!sending && cachedReply?.content && !savedMessageIds.has(cachedReply.id)) {
-    visibleLiveMessages.push({
-      id: cachedReply.id,
-      role: "assistant",
-      parts: [
-        { type: "text", text: cachedReply.content },
-        ...cachedReply.tools.map((tool) => ({
-          type: "data-tool-activity" as const,
-          id: tool.id,
-          data: tool,
-        })),
-      ],
-    });
-  }
   const question =
     latestMessage?.role === "assistant" ? parseQuestion(latestMessage.content) : null;
   const suggestions =
@@ -588,17 +575,15 @@ function SessionView({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <main className="flex h-screen w-full min-w-0 flex-col bg-background">
-      <header className="z-10 flex h-12 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
+    <main className="flex w-full min-w-0 flex-col bg-background">
+      <header className="z-10 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background px-3">
         <div className="flex min-w-0 items-center gap-2">
           <SidebarTrigger />
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label="Back to project"
-            onClick={() =>
-              (window.location.href = detail ? `/home/p/${detail.projectId}` : "/home")
-            }
+            render={<Link href="/home" />}
           >
             <IconArrowLeft />
           </Button>
@@ -607,29 +592,23 @@ function SessionView({ sessionId }: { sessionId: string }) {
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <DevRunButton
+          {/*<DevRunButton
             sessionId={sessionId}
             sandboxReady={ready}
             devCommand={status?.devCommand}
             devPort={status?.devPort}
             onOpened={() => setPrefs({ ...prefs, open: true, tab: "preview" })}
             onError={(message) => toast.error(message)}
-          />
-          <Tooltip>
-            <TooltipTrigger render={<span className="inline-flex" />}>
+          />*/}
+
               <Button
-                variant={prefs.open ? "outline" : "secondary"}
-                size="icon-sm"
+                variant={"ghost"}
+                size="icon"
                 aria-label={prefs.open ? "Hide workspace panel" : "Show workspace panel"}
                 onClick={() => setPrefs({ ...prefs, open: !prefs.open })}
               >
                 <IconLayoutSidebarRight />
               </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {prefs.open ? "Hide workspace panel" : "Show workspace panel"}
-            </TooltipContent>
-          </Tooltip>
         </div>
       </header>
       <div className="relative flex min-h-0 flex-1">
@@ -672,10 +651,7 @@ function SessionView({ sessionId }: { sessionId: string }) {
                 <ChatMessageRow
                   role={message.role === "user" ? "user" : "assistant"}
                   parts={message.parts}
-                  isStreaming={
-                    message.id === cachedReply?.id ||
-                    (chatStatus === "streaming" && message === liveMessages.at(-1))
-                  }
+                  isStreaming={chatStatus === "streaming" && message === liveMessages.at(-1)}
                 />
               </MessageScrollerItem>
             ))}
@@ -698,7 +674,6 @@ function SessionView({ sessionId }: { sessionId: string }) {
             )}
             {activeAgent &&
               !sending &&
-              !cachedReply?.content &&
               messages.at(-1)?.role === "user" &&
               status?.commands?.map(({ id, ...command }) => <Tool key={id} {...command} />)}
             {(activeAgent || sending) && visibleLiveMessages.at(-1)?.role !== "assistant" && (

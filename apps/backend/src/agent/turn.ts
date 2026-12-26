@@ -1,6 +1,12 @@
 import { Effect, Either } from "effect";
 import { workspaceOperations, type TurnKind } from "../lib/lifecycle.ts";
-import { openLiveReply, type LiveReplyWriter, type ToolActivity } from "../lib/live-reply.ts";
+export type ToolActivity = {
+  id: string;
+  name: string;
+  argument: string;
+  output?: string;
+  state: "running" | "complete" | "error";
+};
 
 type ActiveTurn = {
   controller: AbortController;
@@ -21,8 +27,8 @@ export function stopAgentTurn(sessionId: string): boolean {
 export async function withAgentTurn(
   sessionId: string,
   kind: TurnKind,
-  run: (turn: { controller: AbortController; reply: LiveReplyWriter }) => Promise<unknown>,
-): Promise<"local-busy" | "remote-busy" | "ran"> {
+  run: (turn: { controller: AbortController; reply: { id: string } }) => Promise<unknown>,
+): Promise<"local-busy" | "ran"> {
   const turn = Effect.gen(function* () {
     const controller = yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -40,8 +46,7 @@ export async function withAgentTurn(
     );
     if (!controller) return "local-busy" as const;
 
-    const reply = yield* openLiveReply(sessionId, kind, controller);
-    if (!reply) return "remote-busy" as const;
+    const reply = { id: crypto.randomUUID() };
 
     yield* Effect.tryPromise({ try: () => run({ controller, reply }), catch: (error) => error });
     return "ran" as const;

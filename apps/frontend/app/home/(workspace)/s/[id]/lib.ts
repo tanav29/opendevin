@@ -44,11 +44,6 @@ export type SessionStatus = {
   status: string;
   lifecycle: LifecycleState;
   messageVersion: number;
-  liveReply?: {
-    id: string;
-    content: string;
-    tools: ToolActivity[];
-  } | null;
   commands?: ToolActivity[];
   repo: string | null;
   branch: string;
